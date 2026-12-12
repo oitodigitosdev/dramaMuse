@@ -604,6 +604,47 @@ def _abrir_png_rgba(conteudo: bytes) -> Image.Image:
     return rgba
 
 
+def _post_pode_ter_sido_cobrado(erro: BaseException | None) -> bool:
+    """True quando o POST saiu e o provedor pode ter recebido o pedido.
+
+    Falhas de preparacao (URL invalida, esquema ausente, timeout de conexao,
+    DNS) acontecem antes de qualquer byte chegar a Runware e nao podem ser
+    cobradas. Timeout de leitura, conexao caiu no meio do envio ou resposta
+    truncada deixam a duvida; sem excecao (resposta OK sem `cost`) tambem.
+    """
+    if erro is None:
+        return True
+    if isinstance(erro, requests.exceptions.ConnectTimeout):
+        return False
+    if isinstance(erro, (requests.exceptions.InvalidURL,
+                         requests.exceptions.MissingSchema,
+                         requests.exceptions.InvalidSchema)):
+        return False
+    if isinstance(erro, requests.exceptions.Timeout):
+        # ReadTimeout e o caso classico: o pedido saiu e a resposta nao voltou.
+        return True
+    if isinstance(erro, requests.exceptions.ChunkedEncodingError):
+        return True
+    if isinstance(erro, requests.exceptions.ConnectionError):
+        return not _falha_de_resolucao(erro)
+    return False
+
+
+def _falha_de_resolucao(erro: BaseException) -> bool:
+    """Detecta erro de DNS no encadeamento do ConnectionError do requests."""
+    visto: set[int] = set()
+    atual: BaseException | None = erro
+    while atual is not None and id(atual) not in visto:
+        visto.add(id(atual))
+        tipo = type(atual).__name__
+        if "NameResolution" in tipo:
+            return True
+        if "Failed to resolve" in str(atual):
+            return True
+        atual = atual.__cause__ or atual.__context__
+    return False
+
+
 def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Sequence[str],
                           custo: dict | None = None) -> str | None:
     """Remove o fundo de um PNG com o BiRefNet da Runware e grava RGBA em `destino`.
@@ -616,10 +657,12 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
     Quando o teto do episodio nao comporta a estimativa da remocao, devolve
     `None` sem chamar a Runware (o chamador segue no flood-fill, sem erro).
 
-    Se o POST foi enviado e falhou sem resposta conclusiva (timeout, conexao
-    caiu ou resposta OK sem `cost`), a remocao pode ter sido cobrada: a
-    estimativa entra em `estimado_usd` antes de propagar a excecao, para o teto
-    do proximo POST enxergar o gasto possivel, como `_gerar_runware` faz.
+    Se o POST saiu e falhou sem resposta conclusiva (timeout de leitura,
+    conexao caiu depois do envio ou resposta OK sem `cost`), a remocao pode ter
+    sido cobrada: a estimativa entra em `estimado_usd` antes de propagar a
+    excecao, para o teto do proximo POST enxergar o gasto possivel, como
+    `_gerar_runware` faz. Falhas de preparacao (URL invalida, esquema ausente,
+    timeout de conexao, DNS) nao somam nada.
     """
     if custo is not None and "imagens" in custo:
         teto = custo.get("teto_usd")
@@ -639,6 +682,7 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
     with _SLOT_INFERENCIA_RUNWARE:
         resposta: requests.Response | None = None
         registrado = False
+        erro_envio: BaseException | None = None
         try:
             resposta = _post_runware(
                 payload, key, timeout=TEMPO_REMOCAO_FUNDO_S, esperas=(0,))
@@ -654,14 +698,19 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
             _registrar_custo_runware(custo, item.get("cost"), destino)
             registrado = True
             imagem = _abrir_png_rgba(_conteudo_imagem_runware(item))
+        except BaseException as erro:
+            erro_envio = erro
+            raise
         finally:
             # O POST pode ter sido aceito e cobrado mesmo sem resposta
-            # conclusiva (timeout, conexao caiu depois do envio ou resposta OK
-            # sem `cost`): a estimativa entra antes de propagar a excecao para
-            # o teto do proximo POST enxergar o gasto possivel. A recusa de
-            # reserva/resposta nao OK nao e cobrada e nao soma nada.
+            # conclusiva (timeout de leitura, conexao caiu depois do envio ou
+            # resposta OK sem `cost`): a estimativa entra antes de propagar a
+            # excecao para o teto do proximo POST enxergar o gasto possivel.
+            # Falha de preparacao (URL invalida, DNS, ConnectTimeout) nao
+            # chegou ao provedor e nao soma; resposta nao OK tambem nao.
             if (not registrado and custo is not None
-                    and (resposta is None or resposta.ok)):
+                    and (resposta is None or resposta.ok)
+                    and _post_pode_ter_sido_cobrado(erro_envio)):
                 _registrar_custo_runware(custo, None, destino)
     return _gravar_rgba(imagem, destino)
 

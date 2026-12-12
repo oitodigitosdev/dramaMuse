@@ -1399,6 +1399,92 @@ def test_remover_fundo_runware_falha_de_rede_soma_estimativa_e_barra_o_proximo_p
     assert conta["estimado_usd"] == pytest.approx(0.0006)
 
 
+def test_remover_fundo_runware_url_invalida_nao_soma_estimativa(monkeypatch, tmp_path):
+    # RUNWARE_BASE sem esquema falha no prepare do requests: o pedido nunca sai
+    # e a Runware nao pode ter cobrado nada.
+    monkeypatch.undo()  # desfaz o bloqueio de rede do fixture: a falha e local
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.setenv("RUNWARE_BASE", "runware-sem-esquema")
+
+    def send_proibido(*a, **k):
+        raise AssertionError("POST efetivo nao podia sair")
+
+    monkeypatch.setattr(requests.adapters.HTTPAdapter, "send", send_proibido)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.exceptions.MissingSchema):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+@pytest.mark.parametrize("falha", [
+    requests.exceptions.ConnectTimeout,
+    requests.exceptions.InvalidURL,
+    requests.exceptions.MissingSchema,
+])
+def test_remover_fundo_runware_falha_de_preparacao_nao_soma_estimativa(
+        monkeypatch, tmp_path, falha):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+
+    def post(url, **kwargs):
+        raise falha("nem chegou ao provedor")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(falha):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+def test_remover_fundo_runware_dns_nao_soma_estimativa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+
+    def post(url, **kwargs):
+        raise requests.ConnectionError(
+            "HTTPSConnectionPool(host='api.runware.ai', port=443): Max retries "
+            "exceeded with url: /v1 (Caused by "
+            "NameResolutionError(\"Failed to resolve 'api.runware.ai'\"))")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 0.0008, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.ConnectionError):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == 0.0
+    assert conta["imagens"] == {}
+
+
+def test_remover_fundo_runware_read_timeout_soma_estimativa(monkeypatch, tmp_path):
+    monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
+    monkeypatch.delenv("RUNWARE_BG_CUSTO_ESTIMADO_USD", raising=False)
+
+    def post(url, **kwargs):
+        raise requests.exceptions.ReadTimeout("resposta nao voltou")
+
+    monkeypatch.setattr(requests, "post", post)
+    origem = tmp_path / "recorte.png"
+    origem.write_bytes(_png_rgba())
+    conta = {"teto_usd": 1.0, "real_usd": 0.0, "estimado_usd": 0.0,
+             "maior_custo_usd": 0.0, "imagens": {}}
+    with pytest.raises(requests.exceptions.ReadTimeout):
+        minimax.remover_fundo_runware(origem, tmp_path / "alfa.png",
+                                      "runware-fixture", custo=conta)
+    assert conta["estimado_usd"] == pytest.approx(0.0006)
+    assert conta["imagens"]["alfa.png"]["estimado_usd"] == pytest.approx(0.0006)
+
+
 def test_remover_fundo_runware_post_curto_sem_espera_de_reserva(monkeypatch, tmp_path):
     monkeypatch.setenv("RUNWARE_API_KEY", "runware-fixture")
     esperas, pedidos = [], []

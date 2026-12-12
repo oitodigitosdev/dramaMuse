@@ -199,6 +199,8 @@ REENQUADRAMENTOS = ("punch", "lado", "espelho")
 # Marca no TSX deterministico: `regerar_cortes_montagem` so aceita refazer o
 # registro de um episodio que a montagem deterministica escreveu.
 MARCA_TSX_DETERMINISTICO = "// dramamuse: montagem deterministica"
+# Rotulos que a marca do TSX pode refinar no registro de cortes.
+_MODOS_DETERMINISTICOS = ("deterministico", "deterministico_fallback")
 _ESCALA_REENQUADRO = {"lado": 1.5}
 _DESLOCAMENTO_Y_REENQUADRO = {"lado": 0.04}
 _DESLOCAMENTO_X_LADO = 220.0
@@ -3377,18 +3379,21 @@ def _assets_do_disco(pasta: Path, plano: dict[str, Any]) -> list[dict[str, Any]]
 def _modo_da_montagem(pasta: Path) -> str | None:
     """Modo que montou o episodio: marca do TSX, manifesto e registro validado.
 
-    A ordem importa: a marca no `remotion_episode.tsx` efetivamente renderizado
-    manda; depois o `remotion_modo` do manifesto; por ultimo o `modo` do
-    `cortes_montagem.json`, e so quando o `sha256_short` bate com o `short.mp4`
-    (registro velho de outro render nao pode decidir o modo).
+    A marca no `remotion_episode.tsx` efetivamente renderizado prova apenas que
+    a montagem foi deterministica; o rotulo fino (`deterministico` ou
+    `deterministico_fallback`) vem do `remotion_modo` do manifesto e, na falta
+    dele, do `modo` do `cortes_montagem.json` — so quando o `sha256_short` bate
+    com o `short.mp4` (registro velho de outro render nao pode decidir o modo).
+    Manifesto/registro incompativel com a marca (ex.: `llm`) nao vale como
+    rotulo: resta o deterministico da propria marca.
     """
     tsx = pasta / "remotion_episode.tsx"
+    marcado = False
     if tsx.is_file():
         try:
-            if MARCA_TSX_DETERMINISTICO in tsx.read_text(encoding="utf-8"):
-                return "deterministico"
+            marcado = MARCA_TSX_DETERMINISTICO in tsx.read_text(encoding="utf-8")
         except OSError:
-            pass
+            marcado = False
     manifesto_path = pasta / "manifesto.json"
     if manifesto_path.is_file():
         try:
@@ -3398,7 +3403,9 @@ def _modo_da_montagem(pasta: Path) -> str | None:
         if isinstance(manifesto, dict):
             modo = manifesto.get("remotion_modo")
             if isinstance(modo, str) and modo.strip():
-                return modo.strip()
+                modo = modo.strip()
+                if not marcado or modo in _MODOS_DETERMINISTICOS:
+                    return modo
     registro_path = pasta / "cortes_montagem.json"
     video = pasta / "short.mp4"
     if registro_path.is_file() and video.is_file():
@@ -3406,7 +3413,7 @@ def _modo_da_montagem(pasta: Path) -> str | None:
             registro = json.loads(registro_path.read_text(encoding="utf-8"))
             sha = _sha256_arquivo(video)
         except (OSError, ValueError):
-            return None
+            return "deterministico" if marcado else None
         if isinstance(registro, dict):
             modo = registro.get("modo")
             registro_sha = registro.get("sha256_short")
@@ -3414,9 +3421,10 @@ def _modo_da_montagem(pasta: Path) -> str | None:
                 isinstance(modo, str) and modo.strip()
                 and isinstance(registro_sha, str) and registro_sha
                 and registro_sha == sha
+                and (not marcado or modo.strip() in _MODOS_DETERMINISTICOS)
             ):
                 return modo.strip()
-    return None
+    return "deterministico" if marcado else None
 
 
 def regerar_cortes_montagem(pasta: str | Path) -> Path:
