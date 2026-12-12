@@ -54,7 +54,7 @@ def test_reaproveitar_reusa_sem_recibo_sem_manifesto(tmp_path, monkeypatch):
     produtor = _produtor(tmp_path, 1, reaproveitar=True)
 
     assert produtor.gerar_lote() == {"imagens": ["cena-01.png"],
-                                     "origens": [None]}
+                                     "origens": ["desconhecida"]}
 
 
 def test_recibo_divergente_regera_no_gerar_lote(tmp_path, monkeypatch):

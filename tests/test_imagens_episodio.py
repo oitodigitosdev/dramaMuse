@@ -139,7 +139,7 @@ def test_reaproveitar_reusa_arquivo_sem_recibo_e_sem_manifesto(tmp_path, monkeyp
 
     lote = produtor.gerar_lote()
 
-    assert lote == {"imagens": ["cena-01.png"], "origens": [None]}
+    assert lote == {"imagens": ["cena-01.png"], "origens": ["desconhecida"]}
 
 
 def test_gerar_lote_recibo_divergente_regera_e_nao_herda_manifesto(tmp_path, monkeypatch):

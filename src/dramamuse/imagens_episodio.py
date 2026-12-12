@@ -241,7 +241,7 @@ class ProdutorImagens:
                 # em vez de pagar outra imagem.
                 if self.reaproveitar and situacao == "ausente" and os.path.isfile(dest):
                     registrada = self._origem_do_manifesto(i - 1)
-                    orig.append(registrada)
+                    orig.append(registrada or ORIGEM_DESCONHECIDA)
                     feitos.append(dest)
                     continue
                 prompt = _prompt_da_imagem(
