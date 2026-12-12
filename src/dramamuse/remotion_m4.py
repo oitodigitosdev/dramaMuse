@@ -2248,6 +2248,15 @@ def _renderizar_stills(work_dir: Path, total_frames: int, n: int = 4) -> list[Pa
     return [p for p in arquivos if p.is_file()]
 
 
+_MAX_EDITS = 32
+_MAX_BYTES_CAMPO_EDIT = 8_000
+_MAX_BYTES_JSON_EDITS = 64_000
+
+
+class _ErroEdits(ValueError):
+    """Resposta de revisao com JSON de edits invalido (nunca aplicar)."""
+
+
 def _prompt_revisao(tsx: str) -> str:
     return (
         "You are reviewing 4 rendered 9:16 frames from our Remotion horror short `src/Episode.tsx`. "
@@ -2258,10 +2267,122 @@ def _prompt_revisao(tsx: str) -> str:
         "3. Stickers looking too small, cut off at screen edges, or visually cluttered.\n\n"
         "If all 4 frames look clean, balanced, and studio-grade, reply with ONLY the word `OK` "
         "followed by a 2-sentence critique.\n"
-        "If there is a real layout issue, briefly list what is wrong and output the COMPLETE fixed "
-        "`src/Episode.tsx` inside a ```tsx ... ``` code fence.\n\n"
+        "If there is a real layout issue, PREFER a minimal edit list: reply with ONLY a ```json ... ``` "
+        'block containing {"edits":[{"before":"exact literal snippet","after":"replacement"}]}. '
+        "Each `before` must be a short, non-blank literal snippet that occurs exactly once in the "
+        "current file (no regex); edits are applied simultaneously against the original text and "
+        "their ranges must not overlap. "
+        f"Send at most {_MAX_EDITS} edits, each field at most {_MAX_BYTES_CAMPO_EDIT} bytes. "
+        "Do not re-send the whole file.\n\n"
         f"Current `src/Episode.tsx`:\n```tsx\n{tsx}\n```"
     )
+
+
+def _bytes_utf8(texto: str) -> int:
+    return len(texto.encode("utf-8"))
+
+
+def _sem_chaves_duplicadas(pares: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj: dict[str, Any] = {}
+    for chave, valor in pares:
+        if chave in obj:
+            raise _ErroEdits(f"chave duplicada: {chave}")
+        obj[chave] = valor
+    return obj
+
+
+def _validar_edits(objeto: Any) -> list[tuple[str, str]]:
+    if not isinstance(objeto, dict) or set(objeto) != {"edits"}:
+        raise _ErroEdits("raiz deve ser objeto com a unica chave 'edits'")
+    edits = objeto["edits"]
+    if not isinstance(edits, list) or not edits:
+        raise _ErroEdits("'edits' deve ser lista nao vazia")
+    if len(edits) > _MAX_EDITS:
+        raise _ErroEdits(f"'edits' excede {_MAX_EDITS} itens")
+    saida: list[tuple[str, str]] = []
+    for item in edits:
+        if not isinstance(item, dict) or set(item) != {"before", "after"}:
+            raise _ErroEdits("cada edit deve ter exatamente 'before' e 'after'")
+        before, after = item["before"], item["after"]
+        if not isinstance(before, str) or not isinstance(after, str):
+            raise _ErroEdits("'before' e 'after' devem ser strings")
+        if not before.strip():
+            raise _ErroEdits("'before' nao pode ser branco")
+        if _bytes_utf8(before) > _MAX_BYTES_CAMPO_EDIT:
+            raise _ErroEdits("'before' excede o limite de bytes")
+        if _bytes_utf8(after) > _MAX_BYTES_CAMPO_EDIT:
+            raise _ErroEdits("'after' excede o limite de bytes")
+        saida.append((before, after))
+    return saida
+
+
+def _edits_do_texto(texto: str) -> list[tuple[str, str]] | None:
+    """Le o JSON de edits integral. None se nao houver JSON; `_ErroEdits` se invalido."""
+    limpo = texto.strip()
+    if limpo.startswith("```"):
+        linhas = limpo.splitlines()
+        if len(linhas) < 2 or linhas[-1].strip() != "```":
+            raise _ErroEdits("cerca de codigo sem fechamento ou com texto extra")
+        if any(linha.strip().startswith("```") for linha in linhas[1:-1]):
+            raise _ErroEdits("mais de um bloco de codigo na resposta")
+        linguagem = linhas[0].strip().removeprefix("```").strip().lower()
+        if linguagem not in {"json", ""}:
+            return None
+        bruto = "\n".join(linhas[1:-1]).strip()
+        if (
+            not linguagem
+            and not bruto.startswith("{")
+            and not bruto.startswith("[")
+            and "export const Episode" in bruto
+        ):
+            return None
+        if not bruto.startswith("{"):
+            raise _ErroEdits("bloco json de edits nao contem um objeto")
+    elif limpo.startswith("{"):
+        bruto = limpo
+    elif limpo.startswith("["):
+        raise _ErroEdits("JSON de edits deve ser um objeto, nao um array")
+    elif '"edits"' in limpo or "```json" in limpo:
+        raise _ErroEdits("JSON de edits cercado ou precedido por texto extra")
+    else:
+        return None
+    try:
+        if _bytes_utf8(bruto) > _MAX_BYTES_JSON_EDITS:
+            raise _ErroEdits("JSON de edits excede o limite de bytes")
+        objeto = json.loads(bruto, object_pairs_hook=_sem_chaves_duplicadas)
+        return _validar_edits(objeto)
+    except _ErroEdits:
+        raise
+    except (ValueError, TypeError, RecursionError, UnicodeEncodeError) as exc:
+        raise _ErroEdits(f"JSON de edits invalido: {exc}") from exc
+
+
+def _aplicar_edits_simultaneos(original: str, edits: list[tuple[str, str]]) -> str:
+    """Substituicao literal simultanea, sem regex/eval; exige alvo unico e intervalos disjuntos."""
+    intervalos: list[tuple[int, int, str]] = []
+    for before, after in edits:
+        inicio = original.find(before)
+        if inicio == -1 or original.find(before, inicio + 1) != -1:
+            raise _ErroEdits(
+                f"'before' deve ocorrer exatamente uma vez (inclusive sobrepostas): {before!r}"
+            )
+        intervalos.append((inicio, inicio + len(before), after))
+    intervalos.sort(key=lambda item: item[0])
+    for (_, fim_anterior, _), (inicio, _, _) in zip(intervalos, intervalos[1:], strict=False):
+        if inicio < fim_anterior:
+            raise _ErroEdits("intervalos de edit se sobrepoem")
+    partes: list[str] = []
+    cursor = 0
+    for inicio, fim, after in intervalos:
+        partes.append(original[cursor:inicio])
+        partes.append(after)
+        cursor = fim
+    partes.append(original[cursor:])
+    return "".join(partes)
+
+
+def _resposta_ok(bruto: str) -> bool:
+    return bruto.lstrip().startswith("OK")
 
 
 def _codificar_still_revisao(
@@ -2286,7 +2407,7 @@ def _revisar_visual(
     stills = _renderizar_stills(work_dir, total_frames, n)
     if len(stills) != n:
         raise RuntimeError("revisao visual Remotion sem todos os quadros")
-    anterior = episode_tsx.read_text(encoding="utf-8")
+    anterior = episode_tsx.read_bytes().decode("utf-8")
     partes: list[dict[str, Any]] = [{"type": "text", "text": _prompt_revisao(anterior)}]
     for sf in stills:
         b64 = _codificar_still_revisao(sf)
@@ -2300,18 +2421,41 @@ def _revisar_visual(
         temperature=0.2, max_tokens=12000,
     )
     (pasta / "remotion_m4_raw-revisao_visual-1.txt").write_text(bruto, encoding="utf-8")
-    corrigido = _extrair_tsx_opcional(bruto)
     aplicou = False
-    if corrigido and len(corrigido) >= 200:
-        episode_tsx.write_text(corrigido, encoding="utf-8")
+    truncado = uso.get("finish_reason") == "length"
+    corrigido: str | None = None
+    rejeitado = False
+    legado = False
+    if not truncado and not _resposta_ok(bruto):
+        try:
+            edits = _edits_do_texto(bruto)
+            if edits is None:
+                legado = True
+                corrigido = _extrair_tsx_opcional(bruto)
+            else:
+                corrigido = _aplicar_edits_simultaneos(anterior, edits)
+        except _ErroEdits:
+            rejeitado = True
+    if (
+        corrigido is not None
+        and corrigido != anterior
+        and (not legado or len(corrigido) >= 200)
+    ):
+        episode_tsx.write_bytes(corrigido.encode("utf-8"))
         try:
             tsc = _rodar_tsc(work_dir)
             aplicou = tsc.returncode == 0
-        except RuntimeError:
+        except Exception:
             aplicou = False
-        if not aplicou:
-            episode_tsx.write_text(anterior, encoding="utf-8")
-    return {**uso, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
+        finally:
+            if not aplicou:
+                episode_tsx.write_bytes(anterior.encode("utf-8"))
+    resultado = {**uso, "etapa": "revisao_visual", "aplicou_correcao": aplicou}
+    if truncado:
+        resultado["revisao_rejeitada"] = "finish_reason_length"
+    elif rejeitado:
+        resultado["revisao_rejeitada"] = "edits_invalidos"
+    return resultado
 
 
 _SFX_DURACOES: dict[str, int] = {
