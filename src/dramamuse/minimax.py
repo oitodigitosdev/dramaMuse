@@ -604,6 +604,46 @@ def _abrir_png_rgba(conteudo: bytes) -> Image.Image:
     return rgba
 
 
+def _post_pode_ter_sido_cobrado(erro: BaseException | None) -> bool:
+    """True quando o POST saiu e o provedor pode ter recebido o pedido.
+
+    Seguro por padrao: depois que o POST foi tentado, qualquer desfecho
+    duvidoso conta como possivel cobranca. So ficam de fora as falhas que
+    comprovadamente acontecem antes do envio: erros de preparacao do requests
+    (URL invalida, esquema/cabecalho ausentes, timeout de conexao) e falha de
+    resolucao de nome (DNS). Resposta truncada, resposta sem `cost` e timeout
+    de leitura somam; sem excecao (resposta OK sem `cost`) tambem.
+    """
+    if erro is None:
+        return True
+    if isinstance(erro, (requests.exceptions.ConnectTimeout,
+                         requests.exceptions.InvalidURL,
+                         requests.exceptions.MissingSchema,
+                         requests.exceptions.InvalidSchema,
+                         requests.exceptions.InvalidHeader,
+                         requests.exceptions.URLRequired)):
+        return False
+    if isinstance(erro, requests.exceptions.ConnectionError):
+        # Conexao caiu depois do envio deixa a duvida; DNS falhou antes de sair.
+        return not _falha_de_resolucao(erro)
+    return True
+
+
+def _falha_de_resolucao(erro: BaseException) -> bool:
+    """Detecta erro de DNS no encadeamento do ConnectionError do requests."""
+    visto: set[int] = set()
+    atual: BaseException | None = erro
+    while atual is not None and id(atual) not in visto:
+        visto.add(id(atual))
+        tipo = type(atual).__name__
+        if "NameResolution" in tipo:
+            return True
+        if "Failed to resolve" in str(atual):
+            return True
+        atual = atual.__cause__ or atual.__context__
+    return False
+
+
 def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Sequence[str],
                           custo: dict | None = None) -> str | None:
     """Remove o fundo de um PNG com o BiRefNet da Runware e grava RGBA em `destino`.
@@ -615,6 +655,13 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
     traz um PNG com alfa utilizavel, para o chamador cair no recorte local.
     Quando o teto do episodio nao comporta a estimativa da remocao, devolve
     `None` sem chamar a Runware (o chamador segue no flood-fill, sem erro).
+
+    Se o POST saiu e falhou sem resposta conclusiva (timeout de leitura,
+    conexao caiu depois do envio ou resposta OK sem `cost`), a remocao pode ter
+    sido cobrada: a estimativa entra em `estimado_usd` antes de propagar a
+    excecao, para o teto do proximo POST enxergar o gasto possivel, como
+    `_gerar_runware` faz. Falhas de preparacao (URL invalida, esquema ausente,
+    timeout de conexao, DNS) nao somam nada.
     """
     if custo is not None and "imagens" in custo:
         teto = custo.get("teto_usd")
@@ -632,18 +679,41 @@ def remover_fundo_runware(origem: str | Path, destino: str | Path, key: str | Se
         "outputFormat": "PNG", "outputType": "base64Data", "includeCost": True,
     }
     with _SLOT_INFERENCIA_RUNWARE:
-        resposta = _post_runware(payload, key, timeout=TEMPO_REMOCAO_FUNDO_S, esperas=(0,))
-        verificar_http(resposta)
+        resposta: requests.Response | None = None
+        registrado = False
+        post_tentado = False
+        erro_envio: BaseException | None = None
         try:
-            item = resposta.json()["data"][0]
-        except (ValueError, KeyError, IndexError, TypeError, AttributeError):
-            raise RuntimeError(
-                f"Resposta Runware sem dados de fundo removido: "
-                f"{redigir(str(resposta.text))[:300]}") from None
-        if not isinstance(item, dict):
-            raise RuntimeError("Resposta Runware de fundo removido sem item de imagem")
-        _registrar_custo_runware(custo, item.get("cost"), destino)
-        imagem = _abrir_png_rgba(_conteudo_imagem_runware(item))
+            post_tentado = True
+            resposta = _post_runware(
+                payload, key, timeout=TEMPO_REMOCAO_FUNDO_S, esperas=(0,))
+            verificar_http(resposta)
+            try:
+                item = resposta.json()["data"][0]
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                raise RuntimeError(
+                    f"Resposta Runware sem dados de fundo removido: "
+                    f"{redigir(str(resposta.text))[:300]}") from None
+            if not isinstance(item, dict):
+                raise RuntimeError("Resposta Runware de fundo removido sem item de imagem")
+            _registrar_custo_runware(custo, item.get("cost"), destino)
+            registrado = True
+            imagem = _abrir_png_rgba(_conteudo_imagem_runware(item))
+        except BaseException as erro:
+            erro_envio = erro
+            raise
+        finally:
+            # O POST pode ter sido aceito e cobrado mesmo sem resposta
+            # conclusiva (timeout de leitura, conexao caiu depois do envio,
+            # resposta truncada ou resposta OK sem `cost`): a estimativa entra
+            # antes de propagar a excecao para o teto do proximo POST enxergar
+            # o gasto possivel. Falha de preparacao (URL invalida, DNS,
+            # ConnectTimeout) nao chegou ao provedor e nao soma; resposta nao
+            # OK tambem nao.
+            if (post_tentado and not registrado and custo is not None
+                    and (resposta is None or resposta.ok)
+                    and _post_pode_ter_sido_cobrado(erro_envio)):
+                _registrar_custo_runware(custo, None, destino)
     return _gravar_rgba(imagem, destino)
 
 
