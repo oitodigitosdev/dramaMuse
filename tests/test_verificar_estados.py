@@ -265,6 +265,65 @@ def test_evento_zero_fora_da_amostra_tambem_reprova():
     assert c.ok is False and c.estado == "FAIL"
 
 
+def test_ultimo_evento_que_avanca_no_fecho_amostra_na_fala(monkeypatch):
+    # O cue final pode ganhar a duracao minima do SRT e passar do video falado
+    # (cartela final sem legenda depois). O meio cru cairia no fecho.
+    eventos = [(float(i), float(i) + 1.0, "word") for i in range(8)]
+    eventos[-1] = (7.0, 8.0, "word")
+    tempos = _detector_por_tempo(monkeypatch, lambda t: t < 7.5)
+    c = verificar._checar_legendas("fixture.mp4", eventos, fim_fala=7.5)
+    assert tempos[-1] == pytest.approx(7.25)
+    assert c.ok is True, c.valor
+    assert c.valor == "8/8 quadros com legenda"
+
+
+def test_evento_so_no_fecho_e_ignorado_e_ultimo_da_fala_amostrado(monkeypatch):
+    eventos = [(float(i), float(i) + 1.0, "word") for i in range(15)]
+    eventos.append((15.2, 15.6, "word"))  # inteiro depois de fim_fala=15.0
+    tempos = _detector_por_tempo(monkeypatch, lambda _t: True)
+    c = verificar._checar_legendas("fixture.mp4", eventos, fim_fala=15.0)
+    assert len(tempos) == 8
+    assert tempos[-1] == pytest.approx((eventos[14][0] + eventos[14][1]) / 2)
+    assert c.ok is True, c.valor
+
+
+def test_fecho_com_legenda_nao_aprova_fala_sem_legenda(monkeypatch):
+    # A fala (0..7 s) esta sem legenda; so o pedaco do ultimo cue dentro do
+    # fecho teria legenda. O portao nao pode usar o fecho para aprovar a fala.
+    eventos = [(float(i), float(i) + 1.0, "word") for i in range(7)]
+    eventos.append((7.0, 8.0, "word"))
+    _detector_por_tempo(monkeypatch, lambda t: t >= 7.0)
+    c = verificar._checar_legendas("fixture.mp4", eventos, fim_fala=7.5)
+    assert c.ok is False, c.valor
+    assert c.valor == "1/8 quadros com legenda"
+
+
+def test_sem_evento_na_fala_nao_mede(monkeypatch):
+    _detector_por_tempo(monkeypatch, lambda _t: True)
+    c = verificar._checar_legendas(
+        "fixture.mp4", [(8.0, 8.4, "word")], fim_fala=8.0)
+    assert c.ok is False
+    assert c.estado == "NOT_MEASURED"
+    assert "fecho" in c.valor
+
+
+def test_medir_passa_o_fim_da_fala_para_a_amostra_de_legendas(episodio, monkeypatch):
+    manifesto = json.loads((episodio / "manifesto.json").read_text(encoding="utf-8"))
+    manifesto["cartela_final_s"] = 0.4
+    (episodio / "manifesto.json").write_text(json.dumps(manifesto), encoding="utf-8")
+    vistos = []
+    real = verificar._checar_legendas
+
+    def registrar(mp4, eventos, **kwargs):
+        vistos.append(kwargs)
+        return real(mp4, eventos, **kwargs)
+
+    monkeypatch.setattr(verificar, "_checar_legendas", registrar)
+    verificar._medir(str(episodio), gerar_prova=False)
+    assert vistos
+    assert vistos[0]["fim_fala"] == pytest.approx(63.0 - 0.4)
+
+
 def test_arquivos_e_imagens_vazios_nao_aprovam(tmp_path):
     (tmp_path / "roteiro.json").write_text(json.dumps({"cenas": []}), encoding="utf-8")
     (tmp_path / "manifesto.json").write_text(json.dumps({"perfil": "pt_40s"}), encoding="utf-8")
