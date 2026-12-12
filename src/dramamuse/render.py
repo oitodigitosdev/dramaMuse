@@ -203,8 +203,15 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
     if drop_s is not None and math.isfinite(drop_s) and 0 < drop_s <= total:
         inicio = max(0.0, drop_s - DROP_TRILHA_S)
         ganho = 10 ** (DROP_TRILHA_DB / 20)
-        drop = (f",volume=volume='if(between(t,{inicio:.3f},{drop_s:.3f}),"
-                f"{ganho:.6f},1)':eval=frame")
+        # `eval=frame` avalia o volume uma vez por bloco de amostras e reaproveita o
+        # valor no bloco inteiro; com blocos longos o inicio do drop chega deslocado
+        # (para frente) e o ganho nao entra no instante certo. `asetnsamples` quebra
+        # o fluxo em blocos de 441 amostras, que a 44100 Hz sao exatamente 10 ms, de
+        # modo que a janela do drop comeca (e volta) com no maximo 10 ms de atraso.
+        # `gte*lt` (e nao `between`, que e inclusivo nos dois extremos) devolve o
+        # volume no exato instante do boom, sem estender o drop um bloco adiante.
+        drop = (f",asetnsamples=n=441:p=0,volume=volume='if(gte(t,{inicio:.3f})*"
+                f"lt(t,{drop_s:.3f}),{ganho:.6f},1)':eval=frame")
     cadeia_voz = f"{FILTRO_VOZ_EQ}," if aplicar_eq else ""
     grafo = (
         f"[{idx_trilha}:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
