@@ -20,6 +20,58 @@ FILA_REMOVIDA = (
     "avulsa (en_folclore, um video por dia)."
 )
 MAX_REFERENCIAS_POR_TURNO = 3
+# Acoes que mexem em agenda, Buffer, coleta ou publicacao: nao tem modo dry-run.
+ACOES_SEM_DRY_RUN = {
+    "liberar": "--liberar",
+    "recusar": "--recusar",
+    "retirar": "--retirar",
+    "coletar_virais": "--coletar-virais",
+    "publicar": "--publicar",
+}
+# Acoes principais: so uma por execucao (geracao avulsa entra como uma so).
+ACOES_PRINCIPAIS = (
+    ("limpar_antigos", "--limpar-antigos"),
+    ("amostra_frame0", "--amostra-frame0"),
+    ("coletar_virais", "--coletar-virais"),
+    ("conferir_molde", "--conferir-molde"),
+    ("verificar", "--verificar"),
+    ("retirar", "--retirar"),
+    ("liberar", "--liberar"),
+    ("recusar", "--recusar"),
+    ("publicar", "--publicar"),
+)
+
+
+def _acoes_selecionadas(args) -> list[str]:
+    """Flags de acao principal presentes; --modelar/--tema/--avulso contam como geracao."""
+    selecionadas = [flag for attr, flag in ACOES_PRINCIPAIS if getattr(args, attr)]
+    if args.modelar or args.tema or args.avulso:
+        selecionadas.append("geracao (--modelar/--tema/--avulso)")
+    return selecionadas
+
+
+def _validar_acoes(args) -> None:
+    """Recusa --dry-run com efeito e acoes principais conflitantes antes de agir."""
+    selecionadas = _acoes_selecionadas(args)
+    if len(selecionadas) > 1:
+        raise SystemExit(
+            "recuso combinar acoes principais: " + ", ".join(selecionadas)
+            + "; escolha uma so."
+        )
+    if not args.dry_run:
+        return
+    for attr, flag in ACOES_SEM_DRY_RUN.items():
+        if not getattr(args, attr):
+            continue
+        if attr == "publicar":
+            raise SystemExit(
+                "recuso --publicar com --dry-run: publicacao nao tem modo dry-run no CLI; "
+                "use control-dramamuse publish-plan --dry-run para simular sem rede."
+            )
+        raise SystemExit(
+            f"recuso {flag} com --dry-run: a acao tem efeito real "
+            f"({', '.join(selecionadas)}); rode sem --dry-run e com a permissao exigida."
+        )
 
 
 def _amostra_frame0(destino: str) -> None:
@@ -434,6 +486,7 @@ def main() -> None:
     ap.add_argument("--dias", type=int, default=30,
                     help="com --limpar-antigos, idade minima em dias (padrao 30, minimo 1)")
     args = ap.parse_args()
+    _validar_acoes(args)
     if args.limpar_antigos:
         from . import limpeza
         try:
