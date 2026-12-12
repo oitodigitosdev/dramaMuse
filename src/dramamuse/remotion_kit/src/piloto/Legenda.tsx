@@ -65,12 +65,13 @@ export const Legenda: React.FC<LegendaProps> = ({ palavras, cena, tempo, fps }) 
   });
   // Antes da primeira fala, a legenda já mostra o primeiro grupo: o 1º quadro
   // do vídeo nunca fica sem texto (retenção).
-  const indice = encontrado >= 0 ? encontrado : tempo < grupos[0].inicio ? 0 : -1;
+  const primeiraCena = cena.ini <= 1e-6;
+  const indice = encontrado >= 0 ? encontrado : primeiraCena && tempo < grupos[0].inicio ? 0 : -1;
   if (indice < 0) return null;
 
   const grupo = grupos[indice];
   // A cena que abre o vídeo entra com a legenda pronta e nítida no quadro 0.
-  const abreOVideo = cena.ini <= 1e-6;
+  const abreOVideo = primeiraCena && indice === 0;
   const localFrames = Math.max(0, (tempo - grupo.inicio) * fps);
   const escala = abreOVideo
     ? 1

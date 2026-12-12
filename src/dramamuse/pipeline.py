@@ -407,13 +407,16 @@ def _exigir_recibo_vigente(pasta: str, roteiro: dict, dry_run: bool) -> None:
     _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
 
 
-def _estilo_entrega_voz(fala: str, item: str | None, ct) -> str:
+def _estilo_entrega_voz(fala: str, item: str | None, ct, ppm: int | None = None) -> str:
     """Expande o preset de `estilo_voz` com a diretriz de entrega do contrato.
 
-    O alvo em segundos depende só desta cena e da taxa alvo do contrato
-    (`palavras_alvo / duracao_alvo_s`), nunca do total de palavras das demais
-    cenas — editar uma cena não muda o insumo nem repaga as outras.
+    O ritmo do piloto ou do contrato determina a meta de cada cena,
+    sem invalidar as outras quando uma fala muda.
     """
+    if ppm:
+        alvo = 60 * len(fala.split()) / ppm
+        return (f"{item or 'Natural narration'}. Aim for about {alvo:.1f} seconds "
+                "for this excerpt. Keep the delivery fluent and unhurried.")
     prefixo = f"{str(item or '').rstrip('.')}. {ct.regras.entrega_voz}"
     if ct.palavras_alvo > 0 and ct.duracao_alvo_s > 0:
         alvo_s = ct.duracao_alvo_s * len(fala.split()) / ct.palavras_alvo
@@ -426,7 +429,7 @@ def _estilo_entrega_voz(fala: str, item: str | None, ct) -> str:
 
 def narrar(falas: list[str], pasta: str, voz: str | None = None,
            dry_run: bool = False, ct=None, estilos: list[str] | None = None,
-           vozes: list[str | None] | None = None) -> dict:
+           vozes: list[str | None] | None = None, *, ppm: int | None = None) -> dict:
     """Narra no ritmo base e, fora da duracao do contrato (so quando o perfil permite
     ajuste de ritmo), de novo no rate calculado da medicao. Legendas e karaoke usam
     as marcas da sintese final. `estilos` = `estilo_voz` por cena (Gemini, M5);
@@ -439,7 +442,7 @@ def narrar(falas: list[str], pasta: str, voz: str | None = None,
     if ct.regras.entrega_voz:
         base_estilos = estilos_originais if estilos_originais is not None else [""] * len(falas)
         estilos = [
-            _estilo_entrega_voz(fala, item, ct)
+            _estilo_entrega_voz(fala, item, ct, ppm)
             for fala, item in zip(falas, base_estilos, strict=True)
         ]
     # O TTS EN guarda recibo por cena e reaproveita o wav pago; aqui só sai o
@@ -1003,17 +1006,25 @@ def _saida_tts(n: dict) -> dict:
     return {**n, "audio": os.path.basename(audio)}
 
 
+def _ritmo_piloto(roteiro: dict) -> int | None:
+    escolha = roteiro.get("roteiro_template")
+    if not escolha or escolha.get("template") == roteiros_registro.PADRAO:
+        return None
+    return roteiros_registro.palavras_por_minuto(escolha.get("variantes") or {})
+
+
 def _etapa_tts(pasta: str, roteiro: dict, estilos: list | None, *,
                ct, voz: str | None, dry_run: bool) -> tuple[dict, dict, list | None]:
     """Narra uma vez, sem reescrever o roteiro nem acelerar o áudio."""
-    def _narrar_etapa(falas: list[str], estilos: list | None,
-                      vozes: list[str | None] | None) -> dict:
-        if vozes is not None:
-            return narrar(falas, pasta, voz, dry_run, ct, estilos=estilos, vozes=vozes)
-        return narrar(falas, pasta, voz, dry_run, ct, estilos=estilos)
-
+    extras = {}
     vozes = vozes_personagem(roteiro, ct)
-    n = _narrar_etapa([c["fala"] for c in roteiro["cenas"]], estilos, vozes)
+    if vozes is not None:
+        extras["vozes"] = vozes
+    ppm = _ritmo_piloto(roteiro)
+    if ppm:
+        extras["ppm"] = ppm
+    n = narrar([c["fala"] for c in roteiro["cenas"]], pasta, voz, dry_run, ct,
+               estilos=estilos, **extras)
     return _saida_tts(n), roteiro, estilos
 
 
@@ -1035,6 +1046,9 @@ def _insumos_roteiro(roteiro: dict, estilos: list | None, *, ct, voz: str | None
     config_voz = {"modelo": tts_gemini.modelo_ativo(),
                   "voz": tts_gemini.voz_ativa(),
                   "vozes_personagem": tts.VOZES_PERSONAGEM, "ritmo": tts.RITMO_PCT}
+    ppm = _ritmo_piloto(roteiro)
+    if ppm:
+        config_voz["ppm_piloto"] = ppm
     base = tts_gemini.base_ativa()
     if base != tts_gemini.BASE_PADRAO:
         config_voz["base"] = base
@@ -1257,7 +1271,7 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     # Template do episodio: retomada mantem o de template.json; senao fixo,
     # rotacao ou o padrao "dossie". Decidido antes de qualquer etapa paga
     # (TTS/imagens) para falhar cedo quando o id nao tem adaptador.
-    template = templates_registro.escolher(
+    template, origem_template = templates_registro.planejar(
         os.path.dirname(os.path.abspath(pasta)), pasta)
     if template not in TEMPLATES_TRATADOS:
         raise NotImplementedError(
@@ -1268,7 +1282,7 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
             roteiro_avulso.get("roteiro_template"), contexto="roteiro avulso")
     roteiro_template = roteiros_registro.escolher(
         os.path.dirname(os.path.abspath(pasta)), pasta, template,
-        exigido=avulso_exigido)
+        exigido=avulso_exigido, persistir=False)
     if roteiro_template["template"] != roteiros_registro.PADRAO and not ct.tomadas:
         raise NotImplementedError(
             f"template de roteiro {roteiro_template['template']} ainda nao "
@@ -1332,7 +1346,7 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     correcoes = {"n": 0}
     # Abertura: roteiro novo do en_folclore. O dry-run nao passa por esses portoes.
     avulso = bool(ct.tomadas)
-    gate_local = ct.tomadas and not dry_run and roteiro_avulso is None
+    gate_local = ct.tomadas and not dry_run and (roteiro_avulso is None or formato is not None)
 
     def _contexto_jev() -> str:
         return _continuidade_da_pasta(pasta)
@@ -1514,6 +1528,10 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
                                                       if formato is not None else None))
         gravar(roteiro)
         roteiro_novo = True
+    if origem_template is not None:
+        templates_registro._gravar(pasta, {"template": template, "origem": origem_template})
+    if not os.path.exists(os.path.join(pasta, roteiros_registro.ARQUIVO)):
+        templates_registro._gravar(pasta, roteiro_template, arquivo=roteiros_registro.ARQUIVO)
     if eh_modelado(roteiro):
         ct = para_roteiro(roteiro)
     if roteiro_novo and not dry_run:

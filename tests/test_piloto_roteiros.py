@@ -276,7 +276,7 @@ def test_montar_roteiro_json_utilizavel():
     assert dados["palavras"] == piloto.contar_palavras(roteiro)
     assert dados["duracao_estimada_s"] == pytest.approx(
         piloto.duracao_estimada(roteiro), abs=1e-3)
-    assert dados["dry_run"] is True
+    assert "dry_run" not in dados
     assert dados["piloto"]["formato"] == "r4"
 
 
@@ -427,3 +427,68 @@ def test_capa_incompleta_falha():
     roteiro["gancho_tela"] = "The fire follows the"
     with pytest.raises(ValueError, match="capa termina"):
         piloto.validar_roteiro(roteiro)
+
+
+@pytest.mark.parametrize("arquivo", sorted(PASTA.glob("*.json")), ids=lambda p: p.stem)
+def test_piloto_planeja_tomadas_e_orienta_gemini(arquivo, monkeypatch, tmp_path):
+    import re
+    from dramamuse import pipeline, render, tts
+    from dramamuse.contrato import EN_FOLCLORE as ct
+
+    dados = piloto.montar_roteiro_json(piloto.carregar_roteiro(arquivo))
+    cenas = dados["cenas"]
+    if arquivo.stem.startswith("r2"):
+        assert [f["card"]["medo"] for f in dados["falas"] if "card" in f] == [1, 2, 3, 4, 5]
+
+    class Capturado(Exception):
+        pass
+
+    def capturar(falas, pasta, voz, dry_run, ritmo, estilos, *args, **kwargs):
+        assert all("Brisk" not in e for e in estilos)
+        alvos = [float(re.search(r"about ([0-9.]+) seconds", e)[1]) for e in estilos]
+        lo, hi = dados["piloto"]["duracao_alvo_s"]
+        assert lo <= sum(alvos) <= hi
+        for durs in (alvos, [len(f.split()) * tts.SEGUNDOS_POR_PALAVRA for f in falas]):
+            toms = render.planejar_tomadas(
+                durs, [f"imagem-{i}.png" for i in range(len(cenas)*2)],
+                ancoras=[[i["ancora"] for i in c["imagens"]] for c in cenas],
+                cenas=cenas, tomadas_teto=ct.limites_tomadas(sum(durs))[1])
+            assert toms[-1]["cena"] == len(cenas)
+        raise Capturado
+
+    monkeypatch.setattr(tts, "sintetizar_cenas", capturar)
+    with pytest.raises(Capturado):
+        pipeline._etapa_tts(str(tmp_path), dados,
+                            [c["estilo_voz"] for c in cenas], ct=ct, voz=None, dry_run=False)
+
+
+def test_avulso_piloto_invalido_para_antes_do_jev(tmp_path, monkeypatch):
+    from dramamuse import pipeline, recuperacao, temas
+    from dramamuse.contrato import EN_FOLCLORE
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setenv(registro.ENV_PILOTO, "1")
+    monkeypatch.setenv(registro.ENV_FIXO, "sobreviva")
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATE", "dossie")
+    dados = piloto.montar_roteiro_json(_exemplo("r1_sobreviva.json"))
+    dados["cenas"][0]["fala"] = "Would you survive?"
+    monkeypatch.setattr(temas, "julgar_roteiro", lambda *a, **k: pytest.fail("Jev acionado"))
+    with pytest.raises(recuperacao.Permanente, match="pergunta"):
+        pipeline._gerar_episodio_corpo(str(tmp_path), dados["id"], ct=EN_FOLCLORE,
+                                       dry_run=False, roteiro_avulso=dados)
+    assert not (tmp_path / "template.json").exists()
+    assert not (tmp_path / "roteiro_template.json").exists()
+
+
+def test_atlas_com_artigo_depois_da_ameaca():
+    r = _exemplo("r5_atlas.json")
+    r["pais"] = "the Philippines"
+    r["falas"][0]["texto"] = r["falas"][0]["texto"].replace(
+        "In Brazil, the dust whistles your name.", "The dust whistles your name in the Philippines.")
+    piloto.validar_roteiro(r)
+
+
+def test_pesadelo_aceita_exclamacao_antes_da_pergunta():
+    r = _exemplo("r4_pesadelo.json")
+    r["variantes"]["abertura"] = "direta"
+    r["falas"][0]["texto"] = r["falas"][0]["texto"].replace("door.", "door!", 1)
+    piloto.validar_roteiro(r)

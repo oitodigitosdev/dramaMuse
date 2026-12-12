@@ -441,7 +441,9 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
             raise ValueError(
                 "roteiro_template so vale no perfil EN; ajuste DRAMAMUSE_PERFIL")
         formato = roteiros_registro.formato_para_prompt(roteiro_template)
-        if dry_run and formato["template"] != roteiros_registro.PADRAO:
+        if formato["template"] == roteiros_registro.PADRAO:
+            formato = None
+        elif dry_run:
             raise ValueError(
                 f"dry-run nao gera o roteiro {formato['template']}: os pilotos "
                 "exigem roteiro avulso explicito (--avulso) ou geracao real")

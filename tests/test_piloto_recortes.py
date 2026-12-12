@@ -2386,3 +2386,33 @@ def test_respiro_estendido_volta_ao_geral_antes_do_detalhe():
     assert geral["enquadramento"] == "geral" and geral["zoom"] < detalhe["zoom"]
     assert geral["fim"] == fim["ini"] == 15.091
     assert fim["respiro"] and fim["fim"] == detalhe["fim"]
+
+
+@pytest.mark.parametrize("total", [2.5, 3.054, 4.5])
+def test_respiro_longo_vira_um_geral_e_detalhe_final_de_1_a_2s(total):
+    cena = {"ini": 10.0, "fim": round(10.0 + total + 6.0, 3),
+            "camadas": [], "mascote": None}
+    detalhe = {"ini": 10.0, "fim": round(10.0 + total, 3), "respiro": True,
+               "zoom": 2.6, "enquadramento": "detalhe", "mov": "parada",
+               "alvo": None}
+    planos = piloto._limitar_planos([detalhe], cena)
+
+    gerais = [p for p in planos if p["enquadramento"] == "geral"]
+    respiros = [p for p in planos if p.get("respiro")]
+    # um respiro só: nada de gerais duplicados no 2,5 s nem no 4,5 s
+    assert len(gerais) == 1, planos
+    assert len(respiros) == 1, planos
+    assert gerais[0]["zoom"] < respiros[0]["zoom"]
+    final = respiros[0]
+    assert final["enquadramento"] == "detalhe"
+    # detalhe final entre 1 e 2 s, com o mesmo fim do respiro original
+    assert 1.0 - 1e-6 <= final["fim"] - final["ini"] <= piloto.RESPIRO_MAX_S + 1e-6
+    assert final["fim"] == pytest.approx(detalhe["fim"])
+    assert gerais[0]["ini"] == pytest.approx(detalhe["ini"])
+    assert gerais[0]["fim"] == pytest.approx(final["ini"])
+    # nenhuma sobra abaixo de 1 s e a soma cobre o respiro inteiro
+    assert all(p["fim"] - p["ini"] >= 1.0 - 1e-6 for p in planos), planos
+    assert planos[0]["ini"] == pytest.approx(detalhe["ini"])
+    assert planos[-1]["fim"] == pytest.approx(detalhe["fim"])
+    for anterior, seguinte in pairwise(planos):
+        assert seguinte["ini"] == pytest.approx(anterior["fim"])

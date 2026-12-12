@@ -5541,6 +5541,41 @@ def _ajustar_planos_para_rostos(cena: dict, planos: list[dict]) -> list[dict]:
     return ajustados
 
 
+def _trechos_ate(ini: float, fim: float, maximo: float) -> list[tuple[float, float]]:
+    """Divide [ini, fim] em trechos iguais, nenhum acima de `maximo`."""
+    total = fim - ini
+    if total <= 1e-6:
+        return []
+    n = max(1, math.ceil(total / maximo - 1e-9))
+    passo = total / n
+    trechos: list[tuple[float, float]] = []
+    for k in range(n):
+        a = ini + k * passo
+        b = fim if k == n - 1 else a + passo
+        trechos.append((round(a, 3), round(b, 3)))
+    return trechos
+
+
+def _dividir_respiro(plano: dict, cena_props: dict) -> list[dict]:
+    """Respiro acima do teto: geral antes e o detalhe final de 1–2 s.
+
+    O detalhe final conserva o zoom no ponto com conteúdo; o que vem antes vira
+    geral (um só quando cabe em 4,5 s), sem sobra abaixo de 1 s e sem dois
+    gerais seguidos para o mesmo respiro.
+    """
+    ini, fim = float(plano["ini"]), float(plano["fim"])
+    total = round(fim - ini, 3)
+    detalhe = min(RESPIRO_MAX_S, max(RESPIRO_MIN_S, round(total - RESPIRO_MAX_S, 3)))
+    corte = round(fim - detalhe, 3)
+    saida: list[dict] = []
+    for a, b in _trechos_ate(ini, corte, DURACAO_PLANO_MAX_S):
+        geral = {"ini": a, "fim": b, "mov": "parada",
+                 "enquadramento": "geral", "alvo": None}
+        saida.append(_enq.resolver_planos(cena_props, [geral], 0.0)[0])
+    saida.append({**plano, "ini": corte, "fim": round(fim, 3)})
+    return saida
+
+
 def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[dict]:
     """Nada acima do teto (4,5 s) e respiro acima de 2 s: o excesso vira corte."""
     saida: list[dict] = []
@@ -5550,14 +5585,13 @@ def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[
         if fim - ini <= teto + 1e-6:
             saida.append(plano)
             continue
+        if plano.get("respiro") and cena_props is not None:
+            saida.extend(_dividir_respiro(plano, cena_props))
+            continue
         atual = ini
         while fim - atual > teto + 1e-6:
             novo = {**plano, "ini": round(atual, 3), "fim": round(atual + teto, 3)}
-            if novo.pop("respiro", False) and cena_props is not None:
-                # Volta ao plano geral antes do detalhe, sem prolongar o zoom vazio.
-                geral = {"ini": novo["ini"], "fim": novo["fim"], "mov": "parada",
-                         "enquadramento": "geral", "alvo": None}
-                novo = _enq.resolver_planos(cena_props, [geral], 0.0)[0]
+            novo.pop("respiro", None)
             saida.append(novo)
             atual += teto
         saida.append({**plano, "ini": round(atual, 3), "fim": round(fim, 3)})

@@ -99,7 +99,7 @@ const entradaDeFigura = (
   abertura = false,
 ): Entrada => {
   // No quadro 0 da abertura, figuras com pop entram já no tamanho final.
-  if (abertura && plano !== "fundo_longe" && (!entrada || entrada === "pop")) {
+  if (abertura && plano !== "fundo_longe" && (!entrada || entrada === "pop" || entrada === "surge")) {
     return "nenhuma";
   }
   if (!entrada) return plano === "fundo_longe" ? "surge" : "pop";

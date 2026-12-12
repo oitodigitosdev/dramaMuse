@@ -292,3 +292,16 @@ def test_pipeline_grava_roteiro_template(tmp_path, monkeypatch):
     assert roteiro["roteiro_template"] == esperado
     assert json.loads((pasta / "roteiro_template.json").read_text()) == {
         **esperado, "origem": "padrao"}
+
+
+@pytest.mark.parametrize("video,versao,gancho", [
+    ("animado", 1, "atlas"), ("dossie", 2, "atlas"), ("dossie", 1, "invalido"),
+])
+def test_retomada_recusa_sem_sobrescrever(tmp_path, video, versao, gancho):
+    arquivo = tmp_path / "roteiro_template.json"
+    original = json.dumps({"template": "sobreviva", "versao": versao,
+                           "variantes": {"gancho": gancho}, "origem": "avulso"})
+    arquivo.write_text(original)
+    with pytest.raises(ValueError):
+        registro.escolher(str(tmp_path.parent), str(tmp_path), video)
+    assert arquivo.read_text() == original

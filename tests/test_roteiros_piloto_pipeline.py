@@ -179,3 +179,20 @@ def test_duracao_do_formato_reprova_roteiro_fora_da_faixa():
     assert pipeline.problemas_duracao_formato(dentro, formato) == []
     problemas = pipeline.problemas_duracao_formato(fora, formato)
     assert problemas and problemas[0].startswith("duracao_formato:")
+
+
+def test_espelho_explicito_preserva_prompt_padrao(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setenv("DRAMAMUSE_PERFIL", "en_folclore")
+    monkeypatch.setattr(llm, "_config_llm", lambda: SimpleNamespace(chave="stub"))
+    prompts = []
+
+    def capturar(mensagens):
+        prompts.append(mensagens)
+        raise _Fim
+
+    monkeypatch.setattr(llm, "completar", capturar)
+    for escolha in (None, {"template": "espelho", "versao": 1, "variantes": {}}):
+        with pytest.raises(_Fim):
+            llm.gerar_roteiro("tema", roteiro_template=escolha)
+    assert prompts[0] == prompts[1]

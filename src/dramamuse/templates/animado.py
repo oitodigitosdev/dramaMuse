@@ -116,7 +116,7 @@ def _exemplo_resolvido() -> dict:
     return dados
 
 
-def _regras() -> str:
+def _regras(piloto: bool = False) -> str:
     """Regras do formato mínimo, com os valores válidos vindos do piloto."""
     papeis = ", ".join(PAPEIS_VALIDOS)
     momentos = ", ".join(MOMENTOS_VALIDOS)
@@ -124,6 +124,20 @@ def _regras() -> str:
     expressoes = ", ".join(EXPRESSOES_VALIDAS)
     olhares = ", ".join(OLHARES_VALIDOS)
     poses_asset = ", ".join(POSES_ASSET)
+    narrador = ("- NARRATOR: Preserve the script's point of view. For first or second "
+           "person use the mascot for the narrator or viewer. For third person "
+           "use him as witness. Never duplicate him as a recorte.\n"
+        if piloto else
+        "- NARRATOR (universal rule, whatever the source script says): the story "
+        "is told in the first person, and whoever says 'I'/'me'/'my' is ALWAYS "
+        "represented by the mascot, a boy about 10 years old in a green hoodie; "
+        "he is the protagonist who lives the story, not an observer. NEVER create "
+        "a `recorte` asset for the narrator/protagonist/'I'/'me' at any age (no "
+        "`nomes` with I/me/myself/narrator/protagonist and no `sujeito` "
+        "describing the narrator as a separate character), even when the English "
+        "script calls the narrator an adult or gives him a name. Adults "
+        "(grandmother, father, neighbor) may appear only as secondary "
+        "characters.\n")
     return (
         "RULES\n"
         "- Top level: `assets` (non-empty list) and `cenas` (non-empty list).\n"
@@ -157,17 +171,8 @@ def _regras() -> str:
         "a `mascote` object and at least " + str(PILOTO.MASCOTE_MINIMO_FRACAO)
         + " of the scenes (rounded up, minimum one) must carry it too. Do not "
         "leave every `mascote` null.\n"
-        "- NARRATOR (universal rule, whatever the source script says): the story "
-        "is told in the first person, and whoever says 'I'/'me'/'my' is ALWAYS "
-        "represented by the mascot, a boy about 10 years old in a green hoodie; "
-        "he is the protagonist who lives the story, not an observer. NEVER create "
-        "a `recorte` asset for the narrator/protagonist/'I'/'me' at any age (no "
-        "`nomes` with I/me/myself/narrator/protagonist and no `sujeito` "
-        "describing the narrator as a separate character), even when the English "
-        "script calls the narrator an adult or gives him a name. Adults "
-        "(grandmother, father, neighbor) may appear only as secondary "
-        "characters.\n"
-        "- First scene should be `gancho` and the last one `fim` (the last line "
+        + narrador
+        + "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
         "- Image ceiling: each asset generates one image, plus one per extra "
         "pose in `poses`; a complete `biblioteca` reuse generates none. The "
@@ -266,7 +271,8 @@ def _prompt_usuario(roteiro: dict) -> str:
     }
     return (
         "Convert the ENGLISH SCRIPT below into the minimal T2 script.\n\n"
-        + _regras()
+        + _regras(piloto=(roteiro.get("roteiro_template") or {}).get("template")
+                  not in (None, "espelho"))
         + _resumo_da_biblioteca(roteiro)
         + "\nSOLVED EXAMPLE (same shape as `piloto/silbon_minimo.json`, without "
         "the `template` field):\n"
@@ -888,7 +894,8 @@ def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
         candidatos = [g for g in grupos if g[0]["ini"] < cena["fim"]
                       and g[-1]["fim"] > cena["ini"]]
         for i, grupo in enumerate(candidatos):
-            inicio = max(grupo[0]["ini"], cena["ini"])
+            inicio = (0.0 if i == 0 and cena["ini"] == 0
+                      else max(grupo[0]["ini"], cena["ini"]))
             fim = candidatos[i + 1][0]["ini"] if i + 1 < len(candidatos) else cena["fim"]
             if fim <= inicio:
                 continue

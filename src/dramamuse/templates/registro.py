@@ -180,19 +180,17 @@ def _contar_episodios(
 
 
 def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> str:
-    """Decide o template e, se solicitado, registra em `template.json`.
+    template, origem = planejar(out_dir, pasta_episodio)
+    if persistir and origem is not None:
+        _gravar(pasta_episodio, {"template": template, "origem": origem})
+    return template
 
-    `out_dir` e o diretorio dos episodios (pai de `pasta_episodio`); so serve
-    para contar quantas vezes a rotacao recente escolheu cada template.
-    """
+
+def planejar(out_dir: str, pasta_episodio: str) -> tuple[str, str | None]:
+    """Escolhe sem gravar. Na retomada a origem já está registrada."""
     retomada = _ler_retomada(pasta_episodio)
     if retomada is not None:
-        return retomada
-
-    def registrar(template_id: str, origem: str) -> str:
-        if persistir:
-            _gravar(pasta_episodio, {"template": template_id, "origem": origem})
-        return template_id
+        return retomada, None
 
     fixo = (os.environ.get("DRAMAMUSE_TEMPLATE") or "").strip()
     if fixo:
@@ -202,7 +200,7 @@ def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> st
             raise ValueError(f"template {template.id} não está ativo "
                              f"(status {template.status}); "
                              f"DRAMAMUSE_TEMPLATE exige um template ativo")
-        return registrar(template.id, "fixo")
+        return (template.id, "fixo")
 
     rotacao = (os.environ.get("DRAMAMUSE_TEMPLATES_ROTACAO") or "").strip()
     if rotacao:
@@ -220,12 +218,12 @@ def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> st
                 candidatos.append(template.id)
         if len(candidatos) < 2:
             escolhido = candidatos[0] if candidatos else PADRAO
-            return registrar(escolhido, "rotacao_unica" if candidatos else "padrao")
+            return (escolhido, "rotacao_unica" if candidatos else "padrao")
         nome = os.path.basename(os.path.normpath(pasta_episodio))
         slug = nome[1:].split(".staging-", 1)[0] if nome.startswith(".") else nome
         por_turno, total = _contar_episodios(out_dir, slug, candidatos)
         # Em empate nas duas contagens, min preserva a ordem da variavel.
         escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
-        return registrar(escolhido, "rotacao")
+        return (escolhido, "rotacao")
 
-    return registrar(PADRAO, "padrao")
+    return (PADRAO, "padrao")

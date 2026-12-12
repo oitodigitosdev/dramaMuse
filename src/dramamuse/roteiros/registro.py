@@ -270,25 +270,10 @@ def _ler_retomada(pasta_episodio: str) -> dict | None:
     try:
         with open(os.path.join(pasta_episodio, ARQUIVO), encoding="utf-8") as f:
             dados = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return None
-    if not isinstance(dados, dict):
-        return None
-    escolhido = dados.get("template")
-    if not isinstance(escolhido, str):
-        return None
-    try:
-        template = obter(escolhido)
-    except ValueError:
-        return None
-    versao = dados.get("versao")
-    if isinstance(versao, bool) or not isinstance(versao, int):
-        versao = template.versao
-    variantes = dados.get("variantes")
-    if not isinstance(variantes, dict):
-        variantes = {}
-    return {"template": template.id, "versao": versao,
-            "variantes": variantes, "origem": dados.get("origem")}
+    escolha = validar_escolha(dados, contexto=ARQUIVO)
+    return {**escolha, "origem": dados.get("origem")}
 
 
 def _escolher_variantes(template: TemplateRoteiro, slug: str) -> dict[str, str]:
@@ -385,7 +370,7 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
         template = obter(retomada["template"])
         if _compativel(template, template_video):
             return retomada
-        return resolver_compatibilidade(template, retomada.get("origem") or "retomada")
+        raise ValueError(f"retomada de {template.id} incompativel com {template_video}")
 
     fixo = (os.environ.get(ENV_FIXO) or "").strip()
     if fixo:

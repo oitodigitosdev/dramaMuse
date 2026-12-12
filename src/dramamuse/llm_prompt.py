@@ -136,8 +136,7 @@ def _instrucoes_formato(formato: dict) -> tuple[str, str]:
             f"For this format aim for a narration of {lo:g}-{hi:g}s, replacing the "
             "generic duration reference. ")
     else:
-        instrucao = ("This format has no extra duration reference; keep the "
-                     "flexible target above. ")
+        instrucao = ("Keep the narration natural; this format has no fixed duration. ")
     linhas = [f"FORMAT {formato['nome']} ({formato['template']} "
               f"v{formato['versao']}):"]
     if formato.get("batidas"):

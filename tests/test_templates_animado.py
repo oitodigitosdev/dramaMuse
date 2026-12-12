@@ -781,3 +781,20 @@ def test_validacao_remove_recorte_do_narrador_no_minimo(capsys):
     animado.PILOTO._validar_roteiro_minimo(minimo)
     assert "narrador" not in [a["id"] for a in minimo["assets"]]
     assert "removido" in capsys.readouterr().out
+
+
+def test_piloto_preserva_ponto_de_vista_e_silencio_entre_cenas(tmp_path):
+    roteiro = _roteiro()
+    roteiro["roteiro_template"] = {"template": "pesadelo", "variantes": {"pessoa": "segunda"}}
+    prompt = animado._prompt_usuario(roteiro)
+    assert "first person" not in prompt and "boy about 10" not in prompt
+    props = tmp_path / "props.json"
+    props.write_text(json.dumps({
+        "cenas": [{"ini": 0, "fim": 3}, {"ini": 3, "fim": 6}],
+        "palavras": [{"t": "Run", "ini": 0.25, "fim": 0.5},
+                     {"t": "now.", "ini": 0.6, "fim": 1.2},
+                     {"t": "Wait.", "ini": 3.4, "fim": 4.2}],
+    }))
+    srt = Path(animado._escrever_legendas(tmp_path, {"props": {"recortes": props}})).read_text()
+    assert "00:00:00,000 --> 00:00:03,000" in srt
+    assert "00:00:03,400 --> 00:00:06,000" in srt

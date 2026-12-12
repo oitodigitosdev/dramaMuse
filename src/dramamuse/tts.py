@@ -686,13 +686,14 @@ def sincronizar_cenas(cenas: list[dict], palavras: list[dict], duracao: float) -
     for grupo in (cenas, palavras):
         for item in grupo:
             for limite in ("inicio_s", "fim_s"):
-                item[limite] = round(min(duracao, item[limite] * fator), 3)
+                item[limite] = min(duracao, round(item[limite] * fator, 3))
 
 
-def _sincronizar_edge(sentencas: list[dict], durs: list[float], duracao: float) -> None:
+def _sincronizar_narracao(sentencas: list[dict], durs: list[float], duracao: float) -> None:
     """As marcas de _coletar são as mesmas referências guardadas nas sentenças."""
     total = sum(durs)
-    if not total:
+    # O padding final do MP3 não alonga a fala nem as marcas medidas no WAV.
+    if not total or duracao >= total:
         return
     fator = duracao / total
     durs[:] = [d * fator for d in durs]
@@ -701,7 +702,7 @@ def _sincronizar_edge(sentencas: list[dict], durs: list[float], duracao: float) 
             s[limite] = min(duracao, s[limite] * fator)
         for palavra in s["palavras"]:
             for limite in ("start_ms", "end_ms"):
-                palavra[limite] = min(round(duracao * 1000), round(palavra[limite] * fator))
+                palavra[limite] = min(int(duracao * 1000), round(palavra[limite] * fator))
 
 
 def _concatenar(partes: list[str], pasta: str, *, dry_run: bool = False) -> str:
@@ -773,7 +774,7 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
             _um)
         audio = _concatenar(partes, pasta, dry_run=dry_run)
         if not dry_run:
-            _sincronizar_edge(sentencas, durs, duracao_audio(audio))
+            _sincronizar_narracao(sentencas, durs, duracao_audio(audio))
         _instalar_edge(temporaria, pasta)
     finally:
         shutil.rmtree(temporaria, ignore_errors=True)
@@ -1024,7 +1025,9 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.wav"),
         lambda i, _f, _d: por_cena[i],
     )
-    return (_concatenar(partes, pasta), marcas, sentencas, durs,
+    audio = _concatenar(partes, pasta)
+    _sincronizar_narracao(sentencas, durs, duracao_audio(audio))
+    return (audio, marcas, sentencas, durs,
             round(float(conta["pausas_cortadas_s"]), 3))
 
 

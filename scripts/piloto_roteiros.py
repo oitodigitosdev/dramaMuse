@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -165,8 +166,8 @@ def _validar_sobreviva(roteiro: dict, variantes: dict[str, str],
         ordem = _texto(roteiro, "ordem", onde)
         _exigir(ordem == ordem.upper() and any(c.isalpha() for c in ordem),
                 f"{onde}: `ordem` do gancho atlas precisa estar em CAIXA ALTA")
-        _exigir(_normalizar(gancho).startswith(_normalizar(f"In {pais}")),
-                f"{onde}: gancho atlas precisa comecar com `In {pais}`")
+        _exigir(_contem(gancho, f"In {pais}"),
+                f"{onde}: gancho atlas precisa incluir `In {pais}`")
         _exigir(_contem(gancho, sinal),
                 f"{onde}: gancho atlas precisa dizer `sinal`")
         _exigir(ordem in gancho,
@@ -297,7 +298,7 @@ def _validar_pesadelo(roteiro: dict, variantes: dict[str, str],
         _exigir("who is it tonight?" in _normalizar(abertura)[:95],
                 f"{onde}: abertura serie precisa apresentar `Who is it tonight?`")
     else:
-        _exigir("?" not in abertura.split(".")[0],
+        _exigir("?" not in re.split(r"[.!—]", abertura, maxsplit=1)[0],
                 f"{onde}: abertura direta nao comeca com pergunta")
 
     if variantes["pessoa"] == "segunda":
@@ -380,6 +381,21 @@ def _cenas(roteiro: dict) -> list[dict]:
 
     partes = [(fala["beat"], texto.strip()) for fala in roteiro["falas"]
               for texto in fala["texto"].splitlines() if texto.strip()]
+    # A pergunta curta divide a última cena com a frase que prepara a resposta.
+    # As batidas editoriais em falas permanecem intactas.
+    if len(partes) >= 2 and partes[-1][0] == "fecho":
+        from dramamuse import render
+        ppm = registro.palavras_por_minuto(roteiro["variantes"])
+        piso = math.ceil(2 * render.TOMADA_MIN_FRAMES / render.FPS * ppm / 60)
+        beat, anterior = partes[-2]
+        fecho = partes[-1][1]
+        if len(fecho.split()) < piso:
+            frases = re.split(r"(?<=[.!?])\s+", anterior)
+            while len(frases) > 1 and len(fecho.split()) < piso:
+                fecho = frases.pop() + " " + fecho
+            _exigir(min(len(" ".join(frases).split()), len(fecho.split())) >= piso,
+                    "fecho curto demais para duas tomadas por cena")
+            partes[-2:] = [(beat, " ".join(frases)), ("fecho", fecho)]
     planos = roteiro.get("planos")
     minimo, maximo = EN_FOLCLORE.cenas
     _exigir(minimo <= len(partes) <= maximo,
@@ -410,8 +426,7 @@ def montar_roteiro_json(roteiro: dict, origem: str = "") -> dict:
     """Roteiro no formato lido pelo repositorio (`cenas`, `roteiro_template`)."""
     resumo = validar_roteiro(roteiro)
     template = registro.obter(resumo["template"])
-    falas = [{"beat": fala["beat"], "texto": fala["texto"]}
-             for fala in roteiro["falas"]]
+    falas = [dict(fala) for fala in roteiro["falas"]]
     dados = {
         "id": f"piloto-{resumo['formato']}-{_slug(roteiro['titulo'])}",
         "titulo_post": roteiro["titulo"],
@@ -436,7 +451,6 @@ def montar_roteiro_json(roteiro: dict, origem: str = "") -> dict:
             "palavras_por_minuto": registro.palavras_por_minuto(resumo["variantes"]),
             "duracao_alvo_s": resumo["duracao_alvo_s"],
         },
-        "dry_run": True,
     }
     for chave in ("criatura", "local", "pais", "sinal", "ordem", "duelo",
                   "veredito", "regra", "quem", "cards"):
