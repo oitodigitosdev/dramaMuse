@@ -634,6 +634,11 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     resultado["render"] = renderizar(
         kit, saida, caminho_props, concorrencia=max(1, concorrencia),
         browser_executable=browser_executable)
+    if not dry_run and resultado["render"]:
+        from dramamuse.contrato import EN_FOLCLORE
+        from dramamuse.templates.animado import normalizar_loudness
+
+        normalizar_loudness(saida / "ficha.mp4", EN_FOLCLORE)
     return resultado
 
 

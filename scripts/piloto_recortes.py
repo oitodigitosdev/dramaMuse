@@ -415,7 +415,11 @@ PREFIXO_RECORTE_OBJETO = (
     "rounded simple shapes, same visual language as the channel mascot, no text, "
     "no shadow on background"
 )
-# Sempre acrescentado ao prompt, venha ele do fundo ou do recorte.
+PREFIXO_RECORTE_ANIMAL = (
+    "one isolated animal, full body in side view on pure white background, "
+    "natural animal proportions, flat 2D cartoon, thick black outline, "
+    "flat colors with one shade, no shadow on background"
+)
 NEGATIVO = "fully clothed, no nudity, no text, no letters"
 # QA de estilo dos recortes novos contra o mascote (juiz de visão barato).
 PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro")
@@ -2799,9 +2803,10 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
     calculado = sum(durs) + PAUSA_CENAS_S * max(0, len(durs) - 1)
     # A soma das falas é medida no áudio decodificado (gapless), como a concat.
     calculado_val = sum(durs_validacao) + PAUSA_CENAS_S * max(0, len(durs_validacao) - 1)
-    if abs(total - calculado_val) > TOLERANCIA_NARRACAO_S:
+    decodificado = _duracao_decodificada(final)
+    if abs(decodificado - calculado_val) > TOLERANCIA_NARRACAO_S:
         raise RuntimeError(
-            f"narração com {total:.2f}s não bate com a soma das falas e pausas "
+            f"narração com {decodificado:.2f}s não bate com a soma das falas e pausas "
             f"({calculado_val:.2f}s, tolerância {TOLERANCIA_NARRACAO_S:.1f}s): "
             "a concatenação perdeu fala")
     escala = total / calculado if calculado > 0 else 1.0
@@ -3496,7 +3501,8 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     comando += ["-i", str(ambientes), "-i", str(sfx)]
 
     filtros = [
-        f"[0:a]aformat=sample_rates={SR}:channel_layouts=stereo,asplit=2[voz][chave0]",
+        (f"[0:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
+         f"apad,atrim=0:{total:.3f},asetpts=N/SR/TB,asplit=2[voz][chave0]"),
         f"[chave0]aformat=sample_rates={SR}:channel_layouts=mono[chave]",
         (f"[1:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
          f"atrim=0:{total:.3f},asetpts=N/SR/TB,volume='{ganho}':eval=frame,"
@@ -3545,6 +3551,8 @@ def _prefixo_do_asset(asset: dict) -> str:
     if asset["tipo"] == "fundo":
         return PREFIXO_FUNDO
     papel = asset.get("papel")
+    if papel == "animal":
+        return PREFIXO_RECORTE_ANIMAL
     if papel == "monstro":
         return PREFIXO_RECORTE_MONSTRO
     if papel == "objeto":
@@ -3555,6 +3563,8 @@ def _prefixo_do_asset(asset: dict) -> str:
 def _reforco_estilo(asset: dict) -> str:
     """Reforço do prompt quando o juiz reprova o estilo do recorte."""
     papel = asset.get("papel")
+    if papel == "animal":
+        return "preserve animal anatomy, bold outline and simple cel shading"
     if papel == "monstro":
         return REFORCO_ESTILO_MONSTRO
     if papel == "objeto":
@@ -3573,7 +3583,10 @@ def prompt_do_asset(asset: dict, pose: str | None = None,
             sujeito = f"{sujeito}, {sufixo.strip()}"
     if reforco:
         sujeito = f"{sujeito}, {reforco.strip()}"
-    return f"{prefixo}, {sujeito}, {NEGATIVO}"
+    negativo = NEGATIVO
+    if asset.get("papel") == "animal":
+        negativo = negativo.replace("fully clothed", "no humans, no clothing")
+    return f"{prefixo}, {sujeito}, {negativo}"
 
 
 def _aspecto_do_asset(asset: dict) -> str:
@@ -6089,6 +6102,13 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
         for estilo in estilos
     }
     resultado["renders"] = renders
+    if not dry_run and renders:
+        from dramamuse.contrato import EN_FOLCLORE
+        from dramamuse.templates.animado import normalizar_loudness
+
+        for estilo, gerado in renders.items():
+            if gerado:
+                normalizar_loudness(saida / f"piloto_{estilo}.mp4", EN_FOLCLORE)
     return resultado
 
 

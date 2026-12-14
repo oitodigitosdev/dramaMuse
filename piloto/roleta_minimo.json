@@ -68,11 +68,11 @@
       "sujeito": "empty country road at night, tall grass on both sides, wooden fence, full moon behind thin clouds, no characters"
     },
     {
-      "id": "bg_casa",
+      "id": "bg_amanhecer",
       "tipo": "fundo",
       "papel": "fundo",
-      "tipo_fundo": "casa",
-      "sujeito": "small bedroom at dawn, open window, rumpled bed, muddy footprints on the wooden floor, no characters"
+      "tipo_fundo": "amanhecer",
+      "sujeito": "empty country road at sunrise, wooden fence in the foreground, warm dawn light, muddy footprints in the grass, no characters"
     },
     {
       "id": "criatura_noite",
@@ -139,7 +139,7 @@
     {
       "id": "r07",
       "fala": "At dawn your mother finds you by the fence. She asks whose hand you were holding.",
-      "fundo": "bg_casa",
+      "fundo": "bg_amanhecer",
       "presentes": [],
       "mascote": {"pose": "parado", "expressao": "alivio", "olhando": "frente"},
       "momento": "fim"

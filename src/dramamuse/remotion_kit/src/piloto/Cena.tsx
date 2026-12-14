@@ -532,7 +532,6 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
           pose={m.pose}
           olhando={m.olhando}
           espelhar={m.espelhar}
-          frames={frames}
         />
       </div>
     );

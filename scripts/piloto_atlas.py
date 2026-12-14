@@ -562,6 +562,11 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     kit = montar_kit(saida, origem_kit)
     resumo["renderizado"] = renderizar(kit, saida, caminho_props, concorrencia,
                                        browser_executable)
+    if not dry_run and resumo["renderizado"]:
+        from dramamuse.contrato import EN_FOLCLORE
+        from dramamuse.templates.animado import normalizar_loudness
+
+        normalizar_loudness(saida / "atlas.mp4", EN_FOLCLORE)
     return resumo
 
 

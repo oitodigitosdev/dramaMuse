@@ -87,6 +87,7 @@
     },
     {
       "id": "cachorro",
+      "altura": 0.24,
       "tipo": "recorte",
       "papel": "animal",
       "nomes": [

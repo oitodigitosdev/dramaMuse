@@ -36,7 +36,7 @@ const Sinais: React.FC<{ props: FichaProps; tempo: number; duracao: number }> = 
         ...moldura,
         position: "absolute",
         left: "50%",
-        top: "30%",
+        top: "14%",
         width: "86%",
         transform: "translateX(-50%) rotate(0.8deg)",
         padding: "30px 36px 34px",
@@ -92,7 +92,7 @@ const Sinais: React.FC<{ props: FichaProps; tempo: number; duracao: number }> = 
               <span
                 style={{
                   fontFamily: SERIF,
-                  fontSize: 34,
+                  fontSize: 46,
                   lineHeight: 1.25,
                   color: COR.papel,
                   wordBreak: "break-word",
@@ -119,7 +119,7 @@ const Regra: React.FC<{ regra: string; tempo: number }> = ({ regra, tempo }) => 
       style={{
         position: "absolute",
         left: "50%",
-        top: "45%",
+        top: "29%",
         width: "86%",
         transform: `translate(-50%, -50%) scale(${0.94 + 0.06 * aparece}) rotate(-0.5deg)`,
         opacity: aparece,
@@ -172,7 +172,7 @@ const Pergunta: React.FC<{ pergunta: string; tempo: number }> = ({ pergunta, tem
       style={{
         position: "absolute",
         left: "50%",
-        top: "42%",
+        top: "22%",
         width: "88%",
         transform: `translate(-50%, -50%) scale(${pulso})`,
         opacity: aparece,
@@ -331,10 +331,9 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          altura={0.62}
-          x={0.76}
-          baseY={1.12}
-          presenca={0.32}
+          destaque
+          altura={0.31}
+          baseY={0.76}
           espelhar
         />
         <FichaCard criatura={props.criatura} localFrame={frame} fps={fps} />
@@ -345,8 +344,8 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           fps={fps}
           tamanho={62}
           giro={-14}
-          esquerda="78%"
-          topo="9%"
+          esquerda="72%"
+          topo="7%"
         />
       </>
     );
@@ -357,10 +356,9 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          altura={0.72}
-          x={0.7}
-          baseY={1.1}
-          presenca={0.55}
+          destaque
+          altura={0.36}
+          baseY={0.75}
         />
         <Sinais props={props} tempo={localTempo} duracao={duracao} />
       </>
@@ -372,11 +370,10 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          silhueta
-          altura={0.5}
-          x={0.5}
-          baseY={1.06}
-          presenca={0.35}
+          destaque
+          espelhar
+          altura={0.39}
+          baseY={0.76}
         />
         <Regra regra={props.regra} tempo={localTempo} />
         <Carimbo
@@ -398,11 +395,9 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          silhueta
-          altura={0.8}
-          x={0.5}
-          baseY={1.24}
-          presenca={0.7}
+          destaque
+          altura={0.43}
+          baseY={0.74}
         />
         <Pergunta pergunta={props.pergunta} tempo={localTempo} />
         <Carimbo

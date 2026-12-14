@@ -59,7 +59,11 @@ def test_prompt_sempre_leva_o_negativo():
     roteiro = piloto.carregar_roteiro(ROTEIRO)
     for asset in roteiro["assets"]:
         prompt = piloto.prompt_do_asset(asset)
-        assert piloto.NEGATIVO in prompt
+        if asset.get("papel") == "animal":
+            assert "no humans" in prompt and "fully clothed" not in prompt
+            assert "no text" in prompt and "big head" not in prompt
+        else:
+            assert piloto.NEGATIVO in prompt
         prefixo = piloto._prefixo_do_asset(asset)
         assert prompt.startswith(prefixo)
 
@@ -744,6 +748,17 @@ def test_tempos_do_silbon_no_ffmpeg(dry):
         assert real["fim"] == pytest.approx(esperada["fim"], abs=0.2)
 
 
+def test_mix_minimo_inclui_a_cauda_de_loop(dry_minimo):
+    saida, _, _ = dry_minimo
+    template = piloto.carregar_template(TEMPLATE)
+    cauda = (float(template["fim"]["caveira_s"])
+             + float(template["fim"]["loop_s"]))
+    assert cauda == pytest.approx(0.8)
+    dur_narracao = piloto._duracao(saida / "audio" / "narracao.mp3")
+    dur_mix = piloto._duracao(saida / "audio" / "mix.mp3")
+    assert dur_mix == pytest.approx(dur_narracao + cauda, abs=0.2)
+
+
 def test_lechuza_minimo_gera_props_validas(dry_lechuza):
     saida, props, resultado = dry_lechuza
     assert len(props["cenas"]) == 7
@@ -1283,6 +1298,20 @@ def test_narracao_tem_a_soma_das_falas(tmp_path, monkeypatch):
     assert narracao["duracao_s"] == pytest.approx(
         esperado, abs=piloto.TOLERANCIA_NARRACAO_S)
     assert _info_audio(narracao["audio"])["codec_name"] == "mp3"
+
+
+def test_validacao_compara_duracoes_decodificadas(tmp_path, monkeypatch):
+    medir = piloto._duracao
+
+    def com_padding(caminho):
+        extra = 0.06 if Path(caminho).name == "narracao.mp3" else 0
+        return medir(caminho) + extra
+
+    monkeypatch.setattr(piloto, "_duracao", com_padding)
+    monkeypatch.setattr(piloto, "TOLERANCIA_NARRACAO_S", 0.05)
+    roteiro = {"cenas": [{"id": "s01", "fala": "one"}]}
+    narracao = piloto.preparar_narracao(roteiro, tmp_path, dry_run=True)
+    assert piloto._duracao_decodificada(narracao["audio"]) == pytest.approx(1, abs=0.05)
 
 
 def test_narracao_falha_quando_a_concat_perde_fala(tmp_path, monkeypatch):
@@ -1937,6 +1966,13 @@ def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
         assert traco in prompt
     # O prefixo descreve só o traço: não transforma a avó em criança.
     assert "child" not in prompt
+
+    animal = {"id": "cao", "tipo": "recorte", "papel": "animal",
+              "sujeito": "brown dog", "poses": {"acao": "barking"}}
+    prompt_animal = piloto.prompt_do_asset(animal, "acao", piloto._reforco_estilo(animal))
+    assert "brown dog, barking" in prompt_animal
+    assert "no humans" in prompt_animal
+    assert "fully clothed" not in prompt_animal and "big head" not in prompt_animal
 
     monstro = {"id": "bicho", "tipo": "recorte", "papel": "monstro",
                "sujeito": "a tall shadow figure"}

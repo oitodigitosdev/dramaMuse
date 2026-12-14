@@ -17,7 +17,7 @@ import { intervalosDasCenas } from "./frames.mjs";
 import { Legenda } from "./Legenda";
 import { Ordem } from "./Ordem";
 import { Particulas } from "./Particulas";
-import { Silhuetas } from "./Silhuetas";
+import { posicao, Silhuetas } from "./Silhuetas";
 import type { AtlasProps, CenaAtlas as CenaCfg, Silhueta, TipoCena } from "./types";
 
 /** Margem segura comum: nada de texto encostando na borda do 9:16. */
@@ -257,7 +257,7 @@ const CenaAtlas: React.FC<{
   const tipo: TipoCena = cena.tipo;
   const indices = cena.silhuetas ?? [];
   const centro = {
-    x: indices.length ? silhuetas[indices[0]]?.x ?? 0.5 : 0.5,
+    x: indices.length ? posicao(indices[0], indices, silhuetas).x : 0.5,
     y: 0.6,
   };
 

@@ -8,22 +8,15 @@ type MascoteProps = {
   pose: Pose;
   olhando: Olhando;
   espelhar?: boolean;
-  /** Duração local da cena (frames), para o deslocamento horizontal. */
-  frames: number;
 };
 
 /** Direção do movimento/olhar: as poses de lado olham para a direita. */
 const direcao = (olhando: Olhando): number =>
   olhando === "esq" ? -1 : olhando === "dir" ? 1 : 0;
 
-/** Avanço por passo: anda 1 "pé" por ciclo, com a curva do contato no chão. */
-const avancoPorPasso = (t: number, passo: number, passoPx: number): number => {
-  const passos = t / passo;
-  const inteiros = Math.floor(passos);
-  const fase = passos - inteiros;
-  const curva = fase - Math.sin(2 * Math.PI * fase) / (2 * Math.PI);
-  return (inteiros + curva) * passoPx;
-};
+/** A câmera segue o passo médio. Só a variação do passo desloca a figura. */
+const avancoPorPasso = (t: number, passo: number, passoPx: number): number =>
+  -Math.sin(2 * Math.PI * t / passo) * passoPx / (2 * Math.PI);
 
 /** Balanço vertical do corpo: ±`amplitude` px a cada passo (sobe no meio). */
 export const balancoVertical = (t: number, passo: number, amplitude: number): number =>
@@ -134,7 +127,6 @@ export const Mascote: React.FC<MascoteProps> = ({
   pose,
   olhando,
   espelhar = false,
-  frames,
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();

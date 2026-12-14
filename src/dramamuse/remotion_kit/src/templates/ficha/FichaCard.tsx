@@ -82,7 +82,7 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
         ...moldura,
         position: "absolute",
         left: "50%",
-        top: "50%",
+        top: "29%",
         width: "86%",
         transform: `translate(-50%, -50%) translateY(${(1 - entrada) * 70}px) rotate(-0.6deg)`,
         opacity: entrada,
@@ -126,7 +126,7 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
           marginTop: 20,
           fontFamily: SERIF,
           fontWeight: 700,
-          fontSize: 82,
+          fontSize: 70,
           lineHeight: 0.96,
           textTransform: "uppercase",
           color: COR.papel,
@@ -144,7 +144,7 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
           borderTop: `1px solid rgba(239,230,210,0.22)`,
           fontFamily: SERIF,
           fontStyle: "italic",
-          fontSize: 29,
+          fontSize: 37,
           lineHeight: 1.32,
           color: COR.papelFosco,
           letterSpacing: "0.5px",
@@ -170,7 +170,7 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
         <BarraAmeaca nivel={criatura.ameaca} progresso={barraProgresso} />
       </div>
 
-      <div style={{ marginTop: 28, display: "flex", flexDirection: "column", gap: 14 }}>
+      <div style={{ marginTop: 16, display: "flex", flexDirection: "column", gap: 14 }}>
         {linhas.map((linha, i) => {
           const atraso = 1.6 + i * 0.75;
           const aparece = interpolate(t, [atraso, atraso + 0.35], [0, 1], {
@@ -202,7 +202,7 @@ export const FichaCard: React.FC<FichaCardProps> = ({ criatura, localFrame, fps 
               <span
                 style={{
                   fontFamily: SERIF,
-                  fontSize: 33,
+                  fontSize: linhas.length > 3 ? 33 : 40,
                   lineHeight: 1.25,
                   color: COR.papel,
                   wordBreak: "break-word",
