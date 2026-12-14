@@ -4,12 +4,12 @@ O dramaMuse transforma uma premissa de terror folclórico em um **vídeo vertica
 
 <p align="center">
   <img src="tests/fixtures/render_ref/aprovado/01.jpg" width="23%" alt="Abertura com a porta aberta de uma cela vazia">
-  <img src="tests/fixtures/render_ref/aprovado/05.jpg" width="23%" alt="Um homem ao telefone ao lado de uma porta azul">
+  <img src="tests/fixtures/render_ref/aprovado/05.jpg" width="23%" alt="Um homem assustado com as mãos no rosto ao lado de uma porta azul">
   <img src="tests/fixtures/render_ref/aprovado/09.jpg" width="23%" alt="Uma senhora explica o aviso Nale Ba, volte amanhã">
   <img src="tests/fixtures/render_ref/aprovado/13.jpg" width="23%" alt="Uma criatura aparece sob o título A Voice You Love">
 </p>
 
-*Quadros de referência usados nos [testes visuais](tests/fixtures/render_ref/). A demonstração abaixo usa imagens provisórias e áudio silencioso.*
+*Quadros de referência usados nos [testes visuais](tests/fixtures/render_ref/). A demonstração usa imagens provisórias. A narração é silenciosa, mas o vídeo pode incluir trilha e efeitos sonoros.*
 
 ## Gere seu primeiro vídeo sem usar APIs
 
