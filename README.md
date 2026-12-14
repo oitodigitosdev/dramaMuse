@@ -28,7 +28,7 @@ Use uma pasta nova para cada execução. Assim você pode repetir o teste sem mi
 ```bash
 saida=$(mktemp -d)
 .venv/bin/dramamuse --out "$saida" --dry-run
-video=$(find "$saida" -name short.mp4 -print -quit)
+video=$(find "$saida" -maxdepth 2 -name short.mp4 -print -quit)
 test -n "$video" && echo "$video"
 ```
 
