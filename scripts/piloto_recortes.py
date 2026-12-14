@@ -5925,6 +5925,7 @@ def renderizar(kit: Path, saida: Path, props: Path, estilo: str,
         "npx", "remotion", "render", "src/piloto/index.ts", "PilotoRecortes",
         str(mp4), f"--props={props}", f"--concurrency={concorrencia}",
         "--codec=h264", "--pixel-format=yuv420p", "--crf=20",
+        "--max-rate=3900k", "--buffer-size=5000k",
     ]
     if browser_executable:
         comando.append(f"--browser-executable={browser_executable}")

@@ -540,6 +540,12 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     saida = Path(saida).resolve()
     saida.mkdir(parents=True, exist_ok=True)
 
+    trilha = _RAIZ / "musica" / "dark-ambient-scp-unseen-presence.mp3"
+    if origem_kit is not None and not dry_run:
+        from dramamuse import artifacts, musica
+
+        artifacts.gravar_credito(saida, musica.credito_para_uso(str(trilha)))
+
     narracao = preparar_narracao(roteiro, saida, dry_run)
     silhuetas = preparar_silhuetas(roteiro, saida, dry_run)
     props = montar_props(roteiro, narracao, silhuetas)
@@ -563,10 +569,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     resumo["renderizado"] = renderizar(kit, saida, caminho_props, concorrencia,
                                        browser_executable)
     if not dry_run and resumo["renderizado"]:
-        from dramamuse.contrato import EN_FOLCLORE
-        from dramamuse.templates.animado import normalizar_loudness
+        from dramamuse.remotion_m4 import finalizar_mp4_com_audio
 
-        normalizar_loudness(saida / "atlas.mp4", EN_FOLCLORE)
+        mp4 = saida / "atlas.mp4"
+        finalizar_mp4_com_audio(mp4, mp4, bgm=str(trilha), total_s=narracao["duracao_s"])
     return resumo
 
 

@@ -605,6 +605,12 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     print(f"roteiro: {roteiro.get('titulo', '')!r} "
           f"({len(roteiro['falas'])} falas)", flush=True)
 
+    trilha = _RAIZ / "musica" / "inner-sanctum.mp3"
+    if origem_kit is not None and not dry_run:
+        from dramamuse import artifacts, musica
+
+        artifacts.gravar_credito(saida, musica.credito_para_uso(str(trilha)))
+
     narracao = preparar_narracao(roteiro, saida, dry_run)
     _exigir_duracao(narracao["duracao_s"], "estimada" if dry_run else "medida")
     validar_linhas_visiveis(roteiro, narracao)
@@ -635,10 +641,10 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
         kit, saida, caminho_props, concorrencia=max(1, concorrencia),
         browser_executable=browser_executable)
     if not dry_run and resultado["render"]:
-        from dramamuse.contrato import EN_FOLCLORE
-        from dramamuse.templates.animado import normalizar_loudness
+        from dramamuse.remotion_m4 import finalizar_mp4_com_audio
 
-        normalizar_loudness(saida / "ficha.mp4", EN_FOLCLORE)
+        mp4 = saida / "ficha.mp4"
+        finalizar_mp4_com_audio(mp4, mp4, bgm=str(trilha), total_s=narracao["duracao_s"])
     return resultado
 
 
