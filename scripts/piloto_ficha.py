@@ -30,6 +30,9 @@ _RAIZ = Path(__file__).resolve().parents[1]
 if str(_RAIZ / "src") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "src"))
 
+from dramamuse.tts import sincronizar_cenas  # noqa: E402
+from dramamuse.utils import linha_concat  # noqa: E402
+
 NOME_AUDIO = "voz-ficha.mp3"
 FPS = 30
 LARGURA = 1080
@@ -39,9 +42,20 @@ PAUSA_CENAS_S = 0.35
 DURACAO_MINIMA_FALA_S = 0.8
 SR = 44100
 BITRATE_FALA = "128k"
-RITMO_EDGE = -15
+RITMO_EDGE = -28
 VOZ_EN_PADRAO = "en-US-ChristopherNeural"
 TIPOS_CENA = ("abertura", "ficha", "sinais", "regra", "pergunta")
+# Duração do short do formato (R1 "Você Sobreviveria?"): 55-75 s.
+MIN_DURACAO_S = 55
+MAX_DURACAO_S = 75
+# Tempos de revelação das linhas em FichaCard.tsx (1,6 s + 0,75 s por linha,
+# 0,35 s de fade). Linha que não fecha a revelação antes do fim da cena é
+# descartada pela composição.
+FICHA_ATRASO_LINHA_S = 1.6
+FICHA_PASSO_LINHA_S = 0.75
+FADE_LINHA_S = 0.35
+# O mesmo fade no bloco "SIGNS IT IS NEAR" de Cena.tsx.
+SINAIS_ATRASO_LINHA_S = 0.5
 
 # Estética do canal: xilogravura sombria em preto/off-white.
 PREFIXO_FUNDO = (
@@ -106,6 +120,8 @@ def validar_roteiro(roteiro: dict) -> None:
     _exigir(isinstance(linhas, list) and bool(linhas)
             and all(_texto(linha) for linha in linhas),
             "criatura.linhas precisa ser lista de textos não vazios")
+    _exigir(len(linhas) <= 5 and all(len(linha) <= 64 for linha in linhas),
+            "criatura.linhas aceita até 5 linhas de 64 caracteres")
     _exigir(_texto(criatura.get("sujeito_imagem")),
             "criatura.sujeito_imagem obrigatório")
 
@@ -126,6 +142,8 @@ def validar_roteiro(roteiro: dict) -> None:
     _exigir(tipos[-1] == "pergunta", "a última fala precisa ser a pergunta")
     _exigir(len(set(tipos)) == len(TIPOS_CENA),
             f"as falas precisam cobrir os tipos {TIPOS_CENA}")
+    estimada = sum(estimar_duracao(f["fala"]) for f in falas)
+    _exigir_duracao(estimada + (len(falas) - 1) * PAUSA_CENAS_S, "estimada")
 
 
 # --------------------------------------------------------------------------
@@ -211,7 +229,7 @@ def _concatenar(partes: list[Path], destino: Path) -> None:
     lista = destino.with_name(f".{destino.stem}.concat.txt")
     try:
         lista.write_text(
-            "".join(f"file '{parte.resolve()}'\n" for parte in partes),
+            "".join(linha_concat(parte) for parte in partes),
             encoding="utf-8",
         )
         subprocess.run(
@@ -222,6 +240,55 @@ def _concatenar(partes: list[Path], destino: Path) -> None:
         )
     finally:
         lista.unlink(missing_ok=True)
+
+
+def _duracao_da_cena(narracao: dict, tipo: str) -> float:
+    for cena in narracao["cenas"]:
+        if cena["tipo"] == tipo:
+            return cena["fim_s"] - cena["inicio_s"]
+    raise ErroRoteiro(f"narração sem cena {tipo!r}")
+
+
+def linhas_visiveis(quantidade: int, duracao_s: float) -> int:
+    """Linhas que a ficha revela inteiras na duração da cena."""
+    visiveis = 0
+    while visiveis < quantidade and (
+        FICHA_ATRASO_LINHA_S + visiveis * FICHA_PASSO_LINHA_S
+        + FADE_LINHA_S <= duracao_s
+    ):
+        visiveis += 1
+    return visiveis
+
+
+def linhas_visiveis_sinais(quantidade: int, duracao_s: float) -> int:
+    """Linhas que o bloco de sinais revela inteiras na duração da cena."""
+    if quantidade <= 0:
+        return 0
+    passo = min(1.2, max(0.7, duracao_s / (quantidade + 1)))
+    visiveis = 0
+    while visiveis < quantidade and (
+        SINAIS_ATRASO_LINHA_S + visiveis * passo + FADE_LINHA_S <= duracao_s
+    ):
+        visiveis += 1
+    return visiveis
+
+
+def validar_linhas_visiveis(roteiro: dict, narracao: dict) -> None:
+    """Recusa linhas que a composição descartaria por falta de tempo."""
+    quantidade = len(roteiro["criatura"]["linhas"])
+    for tipo, contar in (("ficha", linhas_visiveis),
+                         ("sinais", linhas_visiveis_sinais)):
+        duracao = _duracao_da_cena(narracao, tipo)
+        cabem = contar(quantidade, duracao)
+        _exigir(cabem == quantidade,
+                f"criatura.linhas: {quantidade} linha(s); a cena {tipo} de "
+                f"{duracao:.3f} s mostra no máximo {cabem}")
+
+
+def _exigir_duracao(duracao: float, medida: str) -> None:
+    _exigir(MIN_DURACAO_S <= duracao <= MAX_DURACAO_S,
+            f"narração {medida} em {duracao:.3f} s; o formato ficha exige "
+            f"{MIN_DURACAO_S}-{MAX_DURACAO_S} s")
 
 
 def preparar_narracao(roteiro: dict, saida: Path,
@@ -268,9 +335,11 @@ def preparar_narracao(roteiro: dict, saida: Path,
 
     narracao = audio / NOME_AUDIO
     _concatenar(partes, narracao)
+    duracao = round(_duracao(narracao), 3)
+    sincronizar_cenas(cenas, palavras, duracao)
     return {
         "audio": narracao,
-        "duracao_s": round(_duracao(narracao), 3),
+        "duracao_s": duracao,
         "cenas": cenas,
         "palavras": palavras,
     }
@@ -349,14 +418,15 @@ def _placeholder_fundo(nome: str, destino: Path) -> None:
     img.save(destino, "PNG")
 
 
-def _gerar_imagem_real(sujeito: str, tipo: str, destino: Path, raws: Path) -> None:
+def _gerar_imagem_real(sujeito: str, tipo: str, destino: Path, raws: Path, *, custo=None) -> None:
     """Mesma função de imagem do piloto T2 (não roda no piloto offline)."""
     from dramamuse import remotion_m4
 
+    opcoes = {"custo": custo, "permitir_minimax": False} if custo is not None else {}
     raw = raws / f"{destino.stem}.png"
     if not remotion_m4._tentar_gerar_imagem(  # noqa: SLF001 - helper do pipeline
         prompt_do_asset(sujeito, tipo), raw,
-        "9:16" if tipo == "fundo" else "1:1",
+        "9:16" if tipo == "fundo" else "1:1", **opcoes,
     ):
         raise RuntimeError(f"provedor de imagem recusou o asset {destino.stem!r}")
     if tipo == "fundo":
@@ -367,7 +437,7 @@ def _gerar_imagem_real(sujeito: str, tipo: str, destino: Path, raws: Path) -> No
     raw.unlink(missing_ok=True)
 
 
-def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
+def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *, custo=None) -> dict:
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
@@ -388,7 +458,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
                 if not dry_run:
                     raws = trabalho / "raw"
                     raws.mkdir()
-                    _gerar_imagem_real(sujeito, tipo, temporario, raws)
+                    _gerar_imagem_real(sujeito, tipo, temporario, raws, **({"custo": custo} if custo is not None else {}))
                 elif tipo == "fundo":
                     _placeholder_fundo(nome, temporario)
                 else:
@@ -536,7 +606,15 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     print(f"roteiro: {roteiro.get('titulo', '')!r} "
           f"({len(roteiro['falas'])} falas)", flush=True)
 
+    trilha = _RAIZ / "musica" / "inner-sanctum.mp3"
+    if origem_kit is not None and not dry_run:
+        from dramamuse import artifacts, musica
+
+        artifacts.gravar_credito(saida, musica.credito_para_uso(str(trilha)))
+
     narracao = preparar_narracao(roteiro, saida, dry_run)
+    _exigir_duracao(narracao["duracao_s"], "estimada" if dry_run else "medida")
+    validar_linhas_visiveis(roteiro, narracao)
     imagens = preparar_imagens(roteiro, saida, dry_run)
     props = montar_props(roteiro, narracao)
     validar_props(props)
@@ -563,13 +641,18 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     resultado["render"] = renderizar(
         kit, saida, caminho_props, concorrencia=max(1, concorrencia),
         browser_executable=browser_executable)
+    if not dry_run and resultado["render"]:
+        from dramamuse.remotion_m4 import finalizar_mp4_com_audio
+
+        mp4 = saida / "ficha.mp4"
+        finalizar_mp4_com_audio(mp4, mp4, bgm=str(trilha), total_s=narracao["duracao_s"])
     return resultado
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--roteiro", default="piloto/ficha_exemplo.json")
-    parser.add_argument("--saida", default="/root/piloto-ficha")
+    parser.add_argument("--saida", default="out/piloto-ficha")
     parser.add_argument("--dry-run", action="store_true",
                         help="sem rede e sem gasto: placeholders + silêncio")
     parser.add_argument("--so-props", action="store_true",
@@ -589,7 +672,7 @@ def main(argv: list[str] | None = None) -> int:
             concorrencia=max(1, args.concorrencia),
             browser_executable=args.browser_executable,
         )
-    except (ErroRoteiro, ErroKit) as exc:
+    except (ErroRoteiro, ErroKit, OSError, subprocess.SubprocessError) as exc:
         parser.error(str(exc))
     return 0
 

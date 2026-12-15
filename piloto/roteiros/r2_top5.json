@@ -1,0 +1,111 @@
+{
+  "formato": "r2",
+  "template": "top5",
+  "titulo": "The Fifth Warning Was in My Handwriting",
+  "comentario_fixado": "Which warning would you have ignored?",
+  "descricao": "Five Brazilian legends, five warnings and a pair of empty boots that found their own way home.",
+  "variantes": {
+    "gancho": "afirmacao"
+  },
+  "falas": [
+    {
+      "beat": "gancho",
+      "texto": "My brother's empty boots walked out of the forest. He'd been missing five nights. Inside one boot, five warnings about Brazilian legends. The first four were in his handwriting. The fifth was in mine. I knew the crooked way I crossed my t. I had never written it."
+    },
+    {
+      "beat": "card",
+      "card": {
+        "nome": "Curupira",
+        "lugar": "the Amazon rainforest",
+        "visual": "feet turned backward",
+        "detalhe": "his tracks lead hunters deeper, never home",
+        "protecao": "leave a pouch of tobacco at the trailhead",
+        "medo": 1
+      },
+      "texto": "Curupira was first. In the Amazon rainforest he walks with his feet turned backward. His tracks lead hunters deeper, never home. Leave a pouch of tobacco at the trailhead. I did. The prints stopped at the river."
+    },
+    {
+      "beat": "card",
+      "card": {
+        "nome": "Iara",
+        "lugar": "the Amazon",
+        "visual": "green hair",
+        "detalhe": "her song makes a man forget his family",
+        "protecao": "plug your ears with wax",
+        "medo": 2
+      },
+      "texto": "Iara was singing my brother's song. I saw green hair trailing across the Amazon. Her song makes a man forget his family. Plug your ears with wax, he wrote. I barely remembered his name."
+    },
+    {
+      "beat": "card",
+      "card": {
+        "nome": "Boitatá",
+        "lugar": "the cane fields of the Northeast",
+        "visual": "snake of blue fire",
+        "detalhe": "it follows any warm body",
+        "protecao": "kill your lantern and stand still",
+        "medo": 3
+      },
+      "texto": "Blue sparks melted the wax. Boitatá, the snake of blue fire from the cane fields of the Northeast. It follows any warm body. Kill your lantern and stand still. I felt it slide around my boots."
+    },
+    {
+      "beat": "card",
+      "card": {
+        "nome": "Mula Sem Cabeça",
+        "lugar": "the roads of the interior",
+        "visual": "fire where her head should be",
+        "detalhe": "she was once a woman who loved a priest",
+        "protecao": "kneel behind a stone wall",
+        "medo": 4
+      },
+      "texto": "The crackle became hoofbeats. Mula Sem Cabeça rides the roads of the interior with fire where her head should be. She was once a woman who loved a priest. Kneel behind a stone wall. I ducked as hooves struck sparks."
+    },
+    {
+      "beat": "card_final",
+      "card": {
+        "nome": "Mapinguari",
+        "lugar": "the deep Amazon",
+        "visual": "one eye and a mouth in its belly",
+        "detalhe": "roots snap under its feet",
+        "protecao": "climb a tree that leans",
+        "medo": 5
+      },
+      "texto": "My handwriting was still wet. Mapinguari, from the deep Amazon. One eye and a mouth in its belly. Roots snap under its feet. Climb a tree that leans over water. I climbed. My brother was up there, writing."
+    },
+    {
+      "beat": "fecho",
+      "texto": "He handed me the pencil. Below us, my empty boots walked home. Which one would you not survive?"
+    }
+  ],
+  "gancho_tela": "His boots came home alone",
+  "planos": [
+    [
+      "Two empty leather boots walking out of dark trees, a folded handwritten warning inside one boot",
+      "A folded list tucked inside an empty leather boot beside backward tracks"
+    ],
+    [
+      "Curupira stepping backwards under giant ferns",
+      "A tobacco pouch set on a mossy trail marker"
+    ],
+    [
+      "Iara combing wet hair on a black river rock",
+      "A traveler pressing wax into his ears"
+    ],
+    [
+      "Boitatá winding through rows of burnt cane",
+      "A farmhand shutting off a lantern"
+    ],
+    [
+      "A headless mule with flames above its collar",
+      "A traveler crouching behind a low wall"
+    ],
+    [
+      "One-eyed Mapinguari parting vines, open mouth in its belly",
+      "A tree leaning above a narrow creek"
+    ],
+    [
+      "An adult brother handing a pencil to the climber above a creek",
+      "Two empty boots walking down the moonlit trail leaving tracks behind"
+    ]
+  ]
+}

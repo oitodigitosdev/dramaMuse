@@ -54,9 +54,20 @@ def com_piloto_ficticio(monkeypatch):
 
 
 def test_registro_ordem_e_ativos():
-    assert [t.id for t in registro.REGISTRO] == ["dossie", "animado"]
-    assert registro.ativos() == ["dossie", "animado"]
+    assert [t.id for t in registro.REGISTRO] == [
+        "dossie", "animado", "ficha", "atlas", "roleta"]
+    assert registro.ativos() == ["dossie", "animado", "ficha", "atlas", "roleta"]
     assert registro.obter("animado").status == "ativo"
+    assert registro.obter("ficha").status == "ativo"
+    assert registro.obter("atlas").status == "ativo"
+    assert registro.obter("roleta").status == "ativo"
+
+
+def test_t3_t4_t5_tem_roteiro_ativo_compativel():
+    """Os formatos novos so entram na rotacao com um roteiro ativo compativel."""
+    ativos = set(roteiros_registro.ativos())
+    for video in ("ficha", "atlas", "roleta"):
+        assert ativos & set(roteiros_registro.compativeis(video)), video
 
 
 def test_padrao_e_dossie(tmp_path, monkeypatch):
@@ -96,7 +107,7 @@ def test_template_fixo_piloto_aceito_com_flag(
     pasta = tmp_path / "out" / "ep"
     assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "amostra"
     assert _gravado(pasta) == {"template": "amostra", "origem": "fixo"}
-    assert registro.ativos() == ["dossie", "animado"]
+    assert registro.ativos() == ["dossie", "animado", "ficha", "atlas", "roleta"]
     assert registro.obter("amostra").status == "piloto"
 
 
@@ -135,7 +146,7 @@ def test_rotacao_real_escolhe_o_de_menos_escolhas_nos_dois_sentidos(
     """`animado` ativo na rotação real: vence quem tem menos escolhas recentes."""
     _limpar_env(monkeypatch)
     monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
-    assert registro.ativos() == ["dossie", "animado"]
+    assert registro.ativos() == ["dossie", "animado", "ficha", "atlas", "roleta"]
 
     out_dir = tmp_path / "out"
     _episodio(out_dir, "avulso-2026-12-01-manha", template="dossie")
@@ -266,3 +277,44 @@ def test_promocao_nao_conta_a_escolha_anterior_duas_vezes(
 
     proximo = tmp_path / "avulso-2026-12-07-manha"
     assert registro.escolher(str(tmp_path), str(proximo)) == "dossie"
+
+
+def test_rotacao_rele_json_reescrito_no_mesmo_processo(
+        tmp_path, monkeypatch, dois_ativos):
+    """O cache de leitura não pode servir a escolha antiga após a reescrita."""
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    out_dir = tmp_path / "out"
+    antigo = _episodio(out_dir, "ep-1", template="dossie")
+    novo = out_dir / "ep-2"
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "animado"
+
+    (antigo / "template.json").write_text(
+        json.dumps({"template": "animado", "origem": "rotacao"}), encoding="utf-8")
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "dossie"
+
+
+def test_rotacao_reavalia_janela_quando_o_mtime_muda(
+        tmp_path, monkeypatch, dois_ativos):
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    out_dir = tmp_path / "out"
+    antigo = _episodio(out_dir, "ep-1", template="dossie")
+    novo = out_dir / "ep-2"
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "animado"
+
+    velho = time.time() - 30 * 86400
+    os.utime(antigo / "template.json", (velho, velho))
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "dossie"
+
+
+def test_rotacao_ignora_pasta_de_nome_nao_canonico(
+        tmp_path, monkeypatch, dois_ativos):
+    """Só conta o que `slugify` devolveria igual: maiúscula/underscore ficam fora."""
+    _limpar_env(monkeypatch)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
+    out_dir = tmp_path / "out"
+    _episodio(out_dir, "EP-1", template="dossie")
+    _episodio(out_dir, "ep_2", template="dossie")
+    novo = out_dir / "ep-3"
+    assert registro.escolher(str(out_dir), str(novo), persistir=False) == "dossie"

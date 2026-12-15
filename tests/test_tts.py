@@ -35,7 +35,9 @@ def test_distribuir_cobre_intervalo_inteiro():
 
 def test_estilo_edge_muda_a_cadencia_por_estilo():
     assert tts._ESTILO_EDGE == {"suspense": "+2%", "neutro": "+8%",
-                                "urgente": "+18%", "sussurro": "-2%"}
+                                "urgente": "+18%", "sussurro": "-2%",
+                                "measured suspense": "-22%"}
+    assert tts._ritmo_de_estilo("measured suspense") == -22
     assert tts._ritmo_de_estilo("suspense") == 2
     assert tts._ritmo_de_estilo("neutro") == 8
     assert tts._ritmo_de_estilo("urgente") == 18
@@ -246,3 +248,33 @@ def test_narrar_fallback_edge_recebe_ritmo_de_suspense(tmp_path, monkeypatch):
 
     assert info["provedor_tts"] == "edge"
     assert ritmos == [2, 18]
+
+
+def test_concat_edge_mantem_as_marcas_e_sentencas_no_relogio_final():
+    def sintetizar(i, fala, dest):
+        return [{"inicio": 0, "fim": 2, "palavras": [
+            {"word": fala, "start_ms": 0, "end_ms": 2000}]}], 2
+
+    _, marcas, sentencas, durs = tts._coletar(
+        ["One", "Two"], ".", lambda i, _: str(i), sintetizar)
+    tts._sincronizar_narracao(sentencas, durs, 3.9)
+    assert sum(durs) == sentencas[-1]["fim"] == 3.9
+    assert marcas[0]["end_ms"] == marcas[1]["start_ms"] == 1950
+    assert marcas[1]["end_ms"] == 3900
+
+
+def test_atlas_mantem_a_ultima_palavra_dentro_do_mp3():
+    cenas = [{"inicio_s": 0, "fim_s": 64.987}]
+    palavras = [{"inicio_s": 64.521, "fim_s": 65.001}]
+    tts.sincronizar_cenas(cenas, palavras, 64.705)
+    assert cenas[0]["fim_s"] == palavras[0]["fim_s"] == 64.705
+    assert 64 < palavras[0]["inicio_s"] < 64.521
+
+
+def test_arredondamento_nao_passa_do_mp3():
+    cenas = [{"inicio_s": 0, "fim_s": 2}]
+    tts.sincronizar_cenas(cenas, [], 1.9006)
+    assert cenas[0]["fim_s"] <= 1.9006
+    palavra = {"start_ms": 0, "end_ms": 2000}
+    tts._sincronizar_narracao([{"inicio": 0, "fim": 2, "palavras": [palavra]}], [2], 1.9006)
+    assert palavra["end_ms"] == 1900

@@ -53,3 +53,17 @@ def test_audio_sem_duracao_valida_continua_reprovado(duracao):
 
 def test_meta_flexivel_nao_altera_perfil_pt():
     assert not PT_40S.checar_duracao(70).ok
+
+
+def test_meta_orientativa_vem_do_formato_sem_mudar_perfis_rigidos():
+    from dramamuse.verificar import _meta_do_roteiro
+
+    def meta(nome):
+        return _meta_do_roteiro({"roteiro_template": {"template": nome}})
+
+    medida = EN_FOLCLORE.checar_duracao(99.73, meta=meta("top5"))
+    assert medida.ok and "90-100s" in medida.esperado
+    assert "fora da meta" not in medida.valor
+    assert "fora da meta" in EN_FOLCLORE.checar_duracao(101, meta=meta("duelo")).valor
+    assert not PT_40S.checar_duracao(99, meta=meta("top5")).ok
+    assert EN_FOLCLORE.checar_duracao(64, meta=meta("antigo")) == EN_FOLCLORE.checar_duracao(64)

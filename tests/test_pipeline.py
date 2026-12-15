@@ -893,3 +893,26 @@ def test_animado_recusa_trilha_sem_credito_antes_do_t2(tmp_path, monkeypatch):
     with pytest.raises(rec.Permanente):
         pipeline.rodar_tema("tema", str(tmp_path / "out"), dry_run=True)
     assert not list((tmp_path / "out").glob("*/t2"))
+
+
+@pytest.mark.parametrize("template", ["animado", "ficha", "atlas", "roleta"])
+def test_kit_retomado_limpa_erro_sem_perder_custo(tmp_path, monkeypatch, template):
+    from dramamuse import recuperacao as rec
+
+    pasta = str(tmp_path)
+    rec.registrar_falha(pasta, "t2", "provedor recusou imagem")
+
+    def renderizar(*args, **kwargs):
+        estado = rec.carregar(pasta)
+        estado["custo_runware"] = {"real_usd": 0.0065}
+        rec.salvar(pasta, estado)
+        return {"mp4": str(tmp_path / "short.mp4")}
+
+    monkeypatch.setattr(pipeline, "_render_animado", renderizar)
+    pipeline._render_animado_com_teto(
+        pasta, {}, template=template, trilha=None, ct=None, dry_run=False)
+    estado = rec.carregar(pasta)
+    assert estado["ultimo_erro"] is None
+    assert estado["concluidas"] == ["t2"]
+    assert estado["tentativas"]["t2"] == 1
+    assert estado["custo_runware"]["real_usd"] == 0.0065

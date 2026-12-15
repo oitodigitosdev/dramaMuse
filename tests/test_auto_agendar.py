@@ -1342,3 +1342,118 @@ def test_agendar_evita_verified_duplicado_com_recibo_vigente_e_cai_no_fallback(t
     rel2 = auto_agendar.agendar(p2, agora=AGORA, canais=["youtube"], publicar_fn=pub, out=str(out))
     assert rel2["ok"] is True and len(chamadas) == 1
 
+
+
+def test_rotacao_publica_cada_avulso_uma_vez_no_proximo_horario(
+        tmp_path, buffer, monkeypatch):
+    from collections import Counter
+    from dramamuse.roteiros import registro as roteiros
+    from dramamuse.templates import registro as videos
+
+    out = tmp_path / "out"
+    renderers = dict(dossie="remotion_m4", animado="remotion_t2", ficha="remotion_t3",
+                     atlas="remotion_t4", roleta="remotion_t5")
+    monkeypatch.delenv("DRAMAMUSE_TEMPLATE", raising=False)
+    monkeypatch.delenv("DRAMAMUSE_ROTEIRO", raising=False)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", ",".join(renderers))
+    monkeypatch.setenv("DRAMAMUSE_ROTEIROS_ROTACAO", "sobreviva,top5,duelo,pesadelo")
+    escolhidos = Counter()
+    formatos = set()
+    pares = set()
+    for i in range(20):
+        turno = "manha" if i % 2 == 0 else "noite"
+        nome = f"avulso-2026-10-{10 + i // 2:02d}-{turno}"
+        pasta = str(out / nome)
+        video = videos.escolher(str(out), pasta)
+        escolha = roteiros.escolher(str(out), pasta, video)
+        assert roteiros.escolher(str(out), pasta, video) == escolha
+        assert videos.escolher(str(out), pasta) == video
+        formato = roteiros.validar_escolha(escolha, template_video=video)
+        escolhidos[video] += 1
+        formatos.add("r5" if video == "atlas" else formato["template"])
+        pares.add((video, formato["template"]))
+        episodio_avulso(out, nome, renderer=renderers[video])
+        rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+        assert rel["ok"] and rel["id"] == nome
+        assert buffer.posts[-1]["dueAt"] == rel["agendar"]
+    assert escolhidos == dict.fromkeys(renderers, 4)
+    assert formatos == {"sobreviva", "top5", "duelo", "pesadelo", "r5"}
+    assert pares == {(video, formato) for video in renderers
+                     for formato in roteiros.compativeis(video) if formato != "espelho"}
+    assert len({post["dueAt"] for post in buffer.posts}) == len(buffer.posts) == 20
+
+
+@pytest.mark.parametrize("renderer", ["remotion_t3", "remotion_t4", "remotion_t5"])
+def test_template_novo_nao_herda_liberacoes_do_dossie(tmp_path, buffer, monkeypatch, renderer):
+    out = tmp_path / "out"
+    pasta = episodio_avulso(out, "avulso-2026-10-24", renderer=renderer)
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    (out / "liberacoes.json").write_text(json.dumps({"seguidas": 10}))
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["esperando"] and rel["liberacoes_seguidas"] == 0
+    assert not buffer.posts and not buffer.uploads
+
+
+def test_autorizacao_integrada_dos_cinco_renderers_intercalados(
+        tmp_path, buffer, monkeypatch):
+    """Tres liberacoes manuais por template, quarto automatico e recusa isolada.
+
+    Os cinco renderers dividem o mesmo `out` e se intercalam em cada rodada:
+    cada episodio espera antes da liberacao manual, o contador so avanca para o
+    proprio template, o quarto inedito agenda sem espera e a recusa zera apenas
+    o contador do template recusado.
+    """
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    renderers = ["remotion_m4", "remotion_t2", "remotion_t3",
+                 "remotion_t4", "remotion_t5"]
+    out = tmp_path / "out"
+
+    for rodada in range(3):
+        for renderer in renderers:
+            pasta = episodio_avulso(
+                out, f"avulso-{renderer}-r{rodada}", renderer=renderer)
+            posts_antes = len(buffer.posts)
+            rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"],
+                                       out=str(out))
+            assert rel["ok"] is False and rel["esperando"] is True
+            assert rel["motivo"] == "liberacoes_pendentes"
+            assert rel["liberacoes_seguidas"] == rodada and rel["minimo"] == 3
+            assert Path(pasta, "espera_marcos.json").exists()
+            assert len(buffer.posts) == posts_antes
+
+            liberado = auto_agendar.liberar(pasta, agora=AGORA,
+                                            canais=["youtube"], out=str(out))
+            assert liberado["ok"] is True and liberado["liberado"] is True
+            assert not Path(pasta, "espera_marcos.json").exists()
+            assert len(buffer.posts) == posts_antes + 1
+            dados = auto_agendar.ler_liberacoes(str(out))
+            assert auto_agendar._seguidas_de(dados, renderer) == rodada + 1
+        dados = auto_agendar.ler_liberacoes(str(out))
+        for renderer in renderers:
+            assert auto_agendar._seguidas_de(dados, renderer) == rodada + 1
+
+    for renderer in renderers:
+        quarto = episodio_avulso(
+            out, f"avulso-{renderer}-quarto", renderer=renderer)
+        posts_antes = len(buffer.posts)
+        rel = auto_agendar.agendar(quarto, agora=AGORA, canais=["youtube"],
+                                   out=str(out))
+        assert rel["ok"] is True and not rel.get("esperando")
+        assert rel["agendar"] is not None
+        assert not Path(quarto, "espera_marcos.json").exists()
+        assert len(buffer.posts) == posts_antes + 1
+        journal = json.loads(Path(quarto, "publicacao.json").read_text())
+        assert journal["resumo"] == "agendado"
+
+    esperados = {renderer: 3 for renderer in renderers}
+    for renderer in renderers:
+        pasta = episodio_avulso(
+            out, f"avulso-{renderer}-recusado", renderer=renderer)
+        posts_antes = len(buffer.posts)
+        auto_agendar.recusar(pasta, motivo=f"recusa {renderer}", out=str(out))
+        assert Path(pasta, "recusado_marcos.json").exists()
+        assert len(buffer.posts) == posts_antes
+        esperados[renderer] = 0
+        dados = auto_agendar.ler_liberacoes(str(out))
+        for outro in renderers:
+            assert auto_agendar._seguidas_de(dados, outro) == esperados[outro]

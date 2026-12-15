@@ -1,0 +1,65 @@
+{
+  "formato": "r5",
+  "template": "sobreviva",
+  "titulo": "The Whistle in the Dust",
+  "comentario_fixado": "How many knots would you tie before dusk?",
+  "descricao": "In Brazil, a bodiless whistle in the dust is the Saci learning your name, and the rule is never to answer.",
+  "criatura": "the Saci",
+  "local": "the backlands",
+  "pais": "Brazil",
+  "sinal": "a whistle spinning in the dust without a body",
+  "ordem": "DO NOT ANSWER WITH YOUR NAME",
+  "variantes": {
+    "gancho": "atlas",
+    "fecho": "ordem"
+  },
+  "falas": [
+    {
+      "beat": "gancho",
+      "texto": "The dust whistles your name. In Brazil, if you hear a whistle spinning in the dust without a body, DO NOT ANSWER WITH YOUR NAME. That's how the Saci of the backlands learns your voice."
+    },
+    {
+      "beat": "aparencia",
+      "texto": "A red cap spins above the road. Under it, a one-legged trickster grins and holds a finger to his lips.\nBetween the banana trees you hear your brother calling from the porch. Your brother is beside you."
+    },
+    {
+      "beat": "caca",
+      "texto": "He calls back before you can stop him. The whistle stops. Your brother opens his mouth again and nothing comes out. From the porch, his voice begs you to come closer."
+    },
+    {
+      "beat": "regra",
+      "texto": "If you hear it, throw a knotted rope into the dust. Never stop walking. DO NOT ANSWER WITH YOUR NAME. The Saci must undo every knot before he can follow. With the last length of rope, you tie one tight knot around your wrist."
+    },
+    {
+      "beat": "fecho",
+      "texto": "THE ROPE TIGHTENS. YOUR BROTHER'S VOICE WHISPERS FROM THE KNOT. DON'T UNTIE IT."
+    }
+  ],
+  "gancho_tela": "The dust knows your name",
+  "planos": [
+    [
+      "Saci in a red cap emerging from a spiral of dust around an adult farm worker's boots, a knotted rope pulled taut in the foreground",
+      "A farm gate rattling in the wind"
+    ],
+    [
+      "A red cap floating above dry soil",
+      "A one-legged boy balancing beneath the cap"
+    ],
+    [
+      "Two adult brothers standing shoulder to shoulder among banana leaves",
+      "A distant empty porch beyond the banana trees"
+    ],
+    [
+      "An adult farmer touching his silent throat",
+      "A stripe of swirling dust curling away from an empty porch"
+    ],
+    [
+      "A knotted rope landing in the dirt",
+      "Saci pulling at the final loop"
+    ],
+    [
+      "A knotted rope pulling tight on a farmer's wrist",
+      "A tiny spiral of dust rising from the knot on the wrist"
+    ]
+  ]
+}

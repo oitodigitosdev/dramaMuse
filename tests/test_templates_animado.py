@@ -733,11 +733,11 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error",
          "-f", "lavfi", "-i", "color=c=0x202020:s=160x284:r=30:d=3",
-         "-f", "lavfi", "-i", "aevalsrc=0.02*sin(2*PI*220*t):s=48000:d=3",
+         "-f", "lavfi", "-i", "aevalsrc=0.02*sin(2*PI*220*t):s=48000:d=3.3",
          "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast",
          "-pix_fmt", "yuv420p", "-colorspace", "bt470bg",
          "-color_primaries", "bt470bg", "-color_trc", "gamma28",
-         "-c:a", "aac", "-ar", "48000", "-shortest",
+         "-c:a", "aac", "-ar", "48000",
          str(mp4)], check=True)
 
     contrato = perfil("en_folclore")
@@ -752,6 +752,11 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     assert contrato.lufs[0] <= medido <= contrato.lufs[1]
     assert _md5_video(mp4) == video_antes
     assert _cor_video(mp4) == cor_antes
+    duracoes = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "stream=duration",
+        "-of", "csv=p=0", str(mp4)], text=True)
+    video, audio = map(float, duracoes.split())
+    assert abs(video - audio) < 1 / 30
 
 
 def test_slug_do_episodio_ignora_a_pasta_de_staging():
@@ -781,3 +786,166 @@ def test_validacao_remove_recorte_do_narrador_no_minimo(capsys):
     animado.PILOTO._validar_roteiro_minimo(minimo)
     assert "narrador" not in [a["id"] for a in minimo["assets"]]
     assert "removido" in capsys.readouterr().out
+
+
+def test_piloto_preserva_ponto_de_vista_e_silencio_entre_cenas(tmp_path):
+    roteiro = _roteiro()
+    roteiro["roteiro_template"] = {"template": "pesadelo", "variantes": {"pessoa": "segunda"}}
+    prompt = animado._prompt_usuario(roteiro)
+    assert "first person" not in prompt and "boy about 10" not in prompt
+    props = tmp_path / "props.json"
+    props.write_text(json.dumps({
+        "cenas": [{"ini": 0, "fim": 3}, {"ini": 3, "fim": 6}],
+        "palavras": [{"t": "Run", "ini": 0.25, "fim": 0.5},
+                     {"t": "now.", "ini": 0.6, "fim": 1.2},
+                     {"t": "Wait.", "ini": 3.4, "fim": 4.2}],
+    }))
+    srt = Path(animado._escrever_legendas(tmp_path, {"props": {"recortes": props}})).read_text()
+    assert "00:00:00,000 --> 00:00:03,000" in srt
+    assert "00:00:03,400 --> 00:00:06,000" in srt
+
+
+@pytest.mark.parametrize("formato,quantidade", [("top5", 5), ("duelo", 2)])
+def test_elenco_mostra_apenas_nomes_falados_em_ordem_de_entrada(formato, quantidade):
+    nomes = ["Headless Horseman", "Curupira", "Boitatá", "Iara", "Mapinguari"][:quantidade]
+    roteiro = {"roteiro_template": {"template": formato},
+               "cenas": [{"fala": " versus ".join(nomes)}]}
+    assets = [{"id": f"id_{i}", "papel": "monstro", "nomes": ["He", nome]}
+              for i, nome in enumerate(nomes)]
+    minimo = {"assets": assets[::-1]}
+    cenas = [{"camadas": [{"id": a["id"], "src": a["id"] + ".png"}]} for a in assets]
+    props = {"cenas": cenas + cenas}
+    elenco = animado._elenco(roteiro, minimo, props)
+    assert elenco["formato"] == formato
+    assert [f["nome"] for f in elenco["figuras"]] == nomes
+    assert [f["cena"] for f in elenco["figuras"]] == list(range(quantidade))
+    assert animado._elenco(roteiro, minimo, {"cenas": cenas[:-1]}) is None
+    for nome in ("Ghost", "Curupira", "Id_0"):
+        assets[0]["nomes"] = [nome]
+        assert animado._elenco(roteiro, minimo, props) is None
+
+
+def test_duelo_refaz_direcao_incompleta_antes_de_gerar_imagens(monkeypatch):
+    roteiro = _roteiro()
+    roteiro["roteiro_template"] = {"template": "duelo"}
+    respostas = []
+
+    def completar(mensagens):
+        respostas.append(mensagens)
+        return json.dumps(_minimo_para_llm())
+
+    monkeypatch.setattr(llm, "completar", completar)
+    with pytest.raises(recuperacao.Permanente, match="2 distinct monster cutouts"):
+        animado.montar_minimo(roteiro, dry_run=False)
+    assert len(respostas) == 2
+    assert "2 distinct monster cutouts" in respostas[1][-1]["content"]
+
+
+def _roteiro_roleta() -> dict:
+    return {
+        "titulo": "Who Is It Tonight",
+        "cenas": [
+            {"fala": "Who is it tonight?"},
+            {"fala": "I heard it outside my window."},
+            {"fala": "I never opened the door."},
+        ],
+    }
+
+
+def _minimo_roleta_valido() -> dict:
+    roteiro = _roteiro_roleta()
+    minimo = animado.montar_minimo(roteiro, dry_run=True)
+    for chave in ("perfil", "formato"):
+        minimo.pop(chave)
+    return minimo
+
+
+def _minimo_roleta_com_dois_monstros() -> dict:
+    invalido = _minimo_roleta_valido()
+    monstro = next(a for a in invalido["assets"] if a["papel"] == "monstro")
+    outro = json.loads(json.dumps(monstro))
+    outro["id"] = "monstro2"
+    invalido["assets"].append(outro)
+    return invalido
+
+
+def test_roleta_invalida_com_dois_monstros_ganha_retry_e_segunda_valida(monkeypatch):
+    respostas = [
+        json.dumps(_minimo_roleta_com_dois_monstros()),
+        json.dumps(_minimo_roleta_valido()),
+    ]
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return respostas[len(chamadas) - 1]
+
+    monkeypatch.setattr(llm, "completar", completar)
+    minimo = animado.montar_minimo(_roteiro_roleta(), dry_run=False, roleta=True)
+
+    assert len(chamadas) == 2
+    assert "exatamente um asset de monstro" in chamadas[1][-1]["content"]
+    assert minimo["roleta"]["pergunta"] == "Who is it tonight?"
+    assert len(minimo["roleta"]["criaturas"]) >= animado.PILOTO.ROLETA_MIN_CRIATURAS
+
+
+def test_roleta_com_dois_monstros_nas_duas_tentativas_levanta_permanente(monkeypatch):
+    invalido = json.dumps(_minimo_roleta_com_dois_monstros())
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return invalido
+
+    monkeypatch.setattr(llm, "completar", completar)
+    with pytest.raises(
+        recuperacao.Permanente, match="exatamente um asset de monstro"):
+        animado.montar_minimo(_roteiro_roleta(), dry_run=False, roleta=True)
+    assert len(chamadas) == 2
+
+
+def test_roleta_descarta_cache_incompativel_e_remonta_pelo_llm(tmp_path, monkeypatch):
+    pasta_t2 = tmp_path / "t2"
+    pasta_t2.mkdir()
+    (pasta_t2 / "roteiro_minimo.json").write_text(
+        json.dumps(_minimo_roleta_com_dois_monstros()), encoding="utf-8")
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return json.dumps(_minimo_roleta_valido())
+
+    monkeypatch.setattr(llm, "completar", completar)
+    minimo = animado.montar_minimo(
+        _roteiro_roleta(), dry_run=False, pasta=str(tmp_path), roleta=True)
+
+    assert len(chamadas) == 1
+    assert minimo["roleta"]["pergunta"] == "Who is it tonight?"
+
+
+@pytest.mark.parametrize("aspectos", [[1.07, 0.62], [1.35], [0.4]])
+def test_elenco_cabe_no_plano_geral_e_foco_acompanha_criatura(aspectos):
+    figuras = [{"src": f"{i}.png", "id": str(i), "aspecto": aspecto, "papel": "monstro",
+                "silhueta": True, "altura": 1.05, "x": 0.5, "y": 0.78}
+               for i, aspecto in enumerate(aspectos)]
+    cena = {"camadas": figuras, "planos": [{"ini": i} for i in range(4)]}
+    animado._enquadrar_elenco({"cenas": [cena]}, {"figuras": figuras})
+    caixas = []
+    for f in figuras:
+        raio = f["altura"] * f["aspecto"] * 1920 / 1080 / 2
+        caixas.append((f["x"] - raio, f["x"] + raio))
+        assert not f["silhueta"]
+        assert f["y"] - f["altura"] >= 0.14
+    assert all(0.05 <= esq < direita <= 0.95 for esq, direita in caixas)
+    assert all(a[1] < b[0] for a, b in zip(caixas, caixas[1:], strict=False))
+    assert {plano["alvo"] for plano in cena["planos"]} == {None, *(f["id"] for f in figuras)}
+
+
+def test_top5_separa_pistas_do_rosto_na_abertura():
+    cena = {"camadas": [{"src": "boots.png", "id": "boots", "aspecto": 1.3},
+                        {"src": "paper.png", "id": "paper", "aspecto": 0.9}],
+            "mascote": {"altura": 0.32, "y": 0.9}, "planos": [{"ini": 0}, {"ini": 3}]}
+    animado._enquadrar_elenco({"cenas": [cena]}, {"formato": "top5", "figuras": []})
+    m = cena["mascote"]
+    assert all(p["y"] < m["y"] - m["altura"] for p in cena["camadas"])
+    assert cena["planos"][1]["alvo"] == "boots"

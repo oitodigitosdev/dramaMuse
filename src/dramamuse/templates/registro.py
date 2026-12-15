@@ -1,9 +1,9 @@
 """Registro de templates de video e a escolha do template de cada episodio.
 
 O template e o desenho visual do short: `dossie` (T1, o render Remotion/ffmpeg
-que ja existe) e `animado` (T2, recortes animados; o adaptador do pipeline fica
-em `pipeline._render_animado`). Os dois estao "ativo" e entram na rotacao. O id
-escolhido vai para
+que ja existe), `animado` (T2, recortes animados; o adaptador do pipeline fica
+em `pipeline._render_animado`), `ficha` (T3), `atlas` (T4) e `roleta` (T5).
+Os cinco estao "ativo" e entram na rotacao. O id escolhido vai para
 `template.json` na pasta do episodio (retomada mantem) e para o campo `template`
 do `manifesto.json`.
 
@@ -12,22 +12,44 @@ rotacao (`DRAMAMUSE_TEMPLATES_ROTACAO`) > padrao `dossie`. A rotacao so
 considera templates com status "ativo" e prefere o que tem menos escolhas
 no turno, com desempate pela contagem global e pela ordem configurada.
 So contam pastas canonicas com `origem == "rotacao"` nos ultimos 14 dias.
+
+A compatibilidade de roteiro e validada por `roteiros.registro`: T3 ficha, T4
+atlas e T5 roleta so aceitam o roteiro `sobreviva` (com as variantes exigidas
+pelo formato). O pipeline precisa de um adaptador para cada id novo antes de
+entrar em `TEMPLATES_TRATADOS`.
 """
 from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from functools import lru_cache
 import json
 import os
+import re
 import time
-
-from ..utils import slugify
 
 ARQUIVO = "template.json"
 PADRAO = "dossie"
+RENDERERS_KIT = {
+    "animado": "remotion_t2",
+    "ficha": "remotion_t3",
+    "atlas": "remotion_t4",
+    "roleta": "remotion_t5",
+}
 JANELA_DIAS = 14
 STATUS_VALIDOS = ("piloto", "ativo", "aposentado")
 ENV_PILOTO = "DRAMAMUSE_TEMPLATES_PILOTO"
+
+# Pasta canonica e o nome que `slugify` devolve igual. O regex reconhece o
+# resultado de `slugify` sem rodar NFKD/encode/regex por pasta (milhares delas
+# nao rotacao): minusculas ascii, digitos e hifens simples, ate 50 caracteres.
+_NOME_CANONICO = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+_LIMITE_SLUG = 50
+
+
+def _canonico(nome: str) -> bool:
+    """Equivale a `nome == slugify(nome)`, sem normalizar o nome inteiro."""
+    return len(nome) <= _LIMITE_SLUG and _NOME_CANONICO.match(nome) is not None
 
 
 def _aceita_piloto() -> bool:
@@ -51,6 +73,9 @@ class Template:
 REGISTRO = (
     Template("dossie", "T1 Dossiê", "ativo"),
     Template("animado", "T2 Animado", "ativo"),
+    Template("ficha", "T3 Ficha", "ativo"),
+    Template("atlas", "T4 Atlas", "ativo"),
+    Template("roleta", "T5 Roleta", "ativo"),
 )
 
 
@@ -107,6 +132,26 @@ def _turno(slug: str) -> str | None:
     return sufixo if separador and sufixo in ("manha", "noite") else None
 
 
+@lru_cache(maxsize=65536)
+def _escolha_do_arquivo(
+    caminho: str, chave: str, _ino: int, _mtime_ns: int, _ctime_ns: int, _tamanho: int,
+) -> str | None:
+    """Template gravado no JSON, so quando `origem == "rotacao"`.
+
+    O cache chaveia o stat completo do arquivo (inode, mtime, ctime, tamanho):
+    qualquer gravacao, inclusive atomica (tmp + replace troca o inode), gera
+    chave nova, entao a leitura continua sendo a do arquivo atual. Numa mesma
+    execucao `escolher` roda varias vezes e cada gravacao so afeta o proprio
+    episodio, o que evita reparsear milhares de JSONs historicamente iguais.
+    """
+    with open(caminho, "rb") as f:
+        dados = json.loads(f.read().decode("utf-8"))
+    if not isinstance(dados, dict) or dados.get("origem") != "rotacao":
+        return None
+    template = dados.get(chave)
+    return template if isinstance(template, str) else None
+
+
 def _contar_episodios(
     out_dir: str, slug: str, candidatos: list[str], *,
     arquivo: str = ARQUIVO, chave: str = "template",
@@ -121,47 +166,45 @@ def _contar_episodios(
     total: Counter[str] = Counter()
     limite = time.time() - JANELA_DIAS * 86400
     try:
-        entradas = list(os.scandir(out_dir))
+        entradas = os.scandir(out_dir)
     except OSError:
         return por_turno, total
-    for entrada in entradas:
-        if (entrada.name == slug or entrada.name != slugify(entrada.name)
-                or not entrada.is_dir(follow_symlinks=False)):
-            continue
-        caminho = os.path.join(entrada.path, arquivo)
-        try:
-            if os.path.getmtime(caminho) < limite:
+    with entradas:
+        for entrada in entradas:
+            if (entrada.name == slug or not _canonico(entrada.name)
+                    or not entrada.is_dir(follow_symlinks=False)):
                 continue
-            with open(caminho, encoding="utf-8") as f:
-                dados = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if not isinstance(dados, dict):
-            continue
-        if dados.get("origem") != "rotacao":
-            continue
-        template = dados.get(chave)
-        if template in candidatos:
-            total[template] += 1
-            if _turno(entrada.name) == turno:
-                por_turno[template] += 1
+            caminho = os.path.join(entrada.path, arquivo)
+            try:
+                st = os.stat(caminho)
+            except OSError:
+                continue
+            if st.st_mtime < limite:
+                continue
+            try:
+                template = _escolha_do_arquivo(
+                    caminho, chave, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
+            except (OSError, ValueError):
+                continue
+            if template in candidatos:
+                total[template] += 1
+                if _turno(entrada.name) == turno:
+                    por_turno[template] += 1
     return por_turno, total
 
 
 def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> str:
-    """Decide o template e, se solicitado, registra em `template.json`.
+    template, origem = planejar(out_dir, pasta_episodio)
+    if persistir and origem is not None:
+        _gravar(pasta_episodio, {"template": template, "origem": origem})
+    return template
 
-    `out_dir` e o diretorio dos episodios (pai de `pasta_episodio`); so serve
-    para contar quantas vezes a rotacao recente escolheu cada template.
-    """
+
+def planejar(out_dir: str, pasta_episodio: str) -> tuple[str, str | None]:
+    """Escolhe sem gravar. Na retomada a origem já está registrada."""
     retomada = _ler_retomada(pasta_episodio)
     if retomada is not None:
-        return retomada
-
-    def registrar(template_id: str, origem: str) -> str:
-        if persistir:
-            _gravar(pasta_episodio, {"template": template_id, "origem": origem})
-        return template_id
+        return retomada, None
 
     fixo = (os.environ.get("DRAMAMUSE_TEMPLATE") or "").strip()
     if fixo:
@@ -171,7 +214,7 @@ def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> st
             raise ValueError(f"template {template.id} não está ativo "
                              f"(status {template.status}); "
                              f"DRAMAMUSE_TEMPLATE exige um template ativo")
-        return registrar(template.id, "fixo")
+        return (template.id, "fixo")
 
     rotacao = (os.environ.get("DRAMAMUSE_TEMPLATES_ROTACAO") or "").strip()
     if rotacao:
@@ -189,12 +232,12 @@ def escolher(out_dir: str, pasta_episodio: str, *, persistir: bool = True) -> st
                 candidatos.append(template.id)
         if len(candidatos) < 2:
             escolhido = candidatos[0] if candidatos else PADRAO
-            return registrar(escolhido, "rotacao_unica" if candidatos else "padrao")
+            return (escolhido, "rotacao_unica" if candidatos else "padrao")
         nome = os.path.basename(os.path.normpath(pasta_episodio))
         slug = nome[1:].split(".staging-", 1)[0] if nome.startswith(".") else nome
         por_turno, total = _contar_episodios(out_dir, slug, candidatos)
         # Em empate nas duas contagens, min preserva a ordem da variavel.
         escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
-        return registrar(escolhido, "rotacao")
+        return (escolhido, "rotacao")
 
-    return registrar(PADRAO, "padrao")
+    return (PADRAO, "padrao")

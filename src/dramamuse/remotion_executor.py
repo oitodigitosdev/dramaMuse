@@ -361,6 +361,8 @@ def _cmd_render(
         f"--concurrency={concorrencia}", "--log=error",
         "--codec=h264", "--pixel-format=yuv420p", f"--crf={crf}",
     ]
+    if composicao == "PilotoRecortes":
+        cmd.extend(["--max-rate=3900k", "--buffer-size=5000k"])
     if props:
         cmd.append(f"--props={props}")
     # So o PC precisa disto: quando o Chrome Headless Shell do Remotion nao

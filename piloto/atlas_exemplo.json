@@ -1,4 +1,5 @@
 {
+  "metadados": {"titulo_post": "The Quieter the Tiktik, the Closer It Is"},
   "pais": "Philippines",
   "pais_exibicao": "THE PHILIPPINES",
   "bandeira": {
@@ -8,7 +9,7 @@
     ],
     "orientacao": "h"
   },
-  "sinal": "the tik-tik grow faint",
+  "sinal": "you hear the tik-tik grow faint",
   "ordem": "DO NOT OPEN THE WINDOW",
   "silhuetas": [
     {
@@ -35,7 +36,7 @@
   "falas": [
     {
       "tipo": "abertura",
-      "fala": "In the Philippines, if you hear the tik-tik grow faint, DO NOT OPEN THE WINDOW. It knows whose voice will make you unlatch it.",
+      "fala": "In the Philippines, if you hear the tik-tik grow faint, DO NOT OPEN THE WINDOW. The quieter it gets, the closer it is.",
       "silhuetas": [
         "casa",
         "arvore"
@@ -43,7 +44,7 @@
     },
     {
       "tipo": "sinal",
-      "fala": "You hear the aswang across the rice fields. Its tik-tik gets softer with every step, until a fingernail taps the bamboo beside your ear.",
+      "fala": "The first tap rattles every cup in the kitchen. Your dog runs to the door. The next tap barely moves a spoon.",
       "silhuetas": [
         "tiktik",
         "cachorro"
@@ -51,14 +52,14 @@
     },
     {
       "tipo": "lenda",
-      "fala": "The tiktik was a woman from the barrio who made a bargain for a perfect voice. The voice stayed young. The rest of her did not.",
+      "fala": "Your mother taught you to tell a tiktik from a bird. A bird goes quiet when the dog barks. A tiktik barks back.",
       "silhuetas": [
         "mae"
       ]
     },
     {
       "tipo": "lenda",
-      "fala": "At night she unfolds. Her back splits into wings, her legs turn into long thin stalks, and her shadow reaches the roof of the house while her body is still in the yard.",
+      "fala": "You hear a second dog on the roof. Through a gap in the shutters you see two thin legs in the yard. The knees bend above the eaves.",
       "silhuetas": [
         "tiktik",
         "casa"
@@ -66,7 +67,7 @@
     },
     {
       "tipo": "lenda",
-      "fala": "She does not drink blood like the stories say. She keeps what the living forget: a breath, a name, the sound of a mother calling her son in from the rain.",
+      "fala": "Your mother used to tie a red thread around the latch. If it snapped, she'd know someone had opened the window while she slept.",
       "silhuetas": [
         "mae",
         "casa"
@@ -74,7 +75,7 @@
     },
     {
       "tipo": "lenda",
-      "fala": "The house dog knows first. It stops barking, flattens to the floor, and trembles at the ceiling, where something quietly counts the people inside.",
+      "fala": "Tonight the thread is tight. The dog flattens himself against the floor. Something brushes the ceiling, moving from your bed to hers.",
       "silhuetas": [
         "cachorro",
         "casa"
@@ -82,14 +83,14 @@
     },
     {
       "tipo": "ordem",
-      "fala": "Then your mother asks you to let in some air. Do not open the window. Keep your hand on the latch until the voice stops.",
+      "fala": "Then your mother whispers from the yard. Please, let me in. Do not open the window. Feel for the thread in the dark.",
       "silhuetas": [
         "tiktik"
       ]
     },
     {
       "tipo": "fecho",
-      "fala": "The bamboo goes quiet. Your mother calls again from her bed. Then the thing above the ceiling answers her in your voice.",
+      "fala": "The thread is still tied. Your mother stirs beside you. From inside her pillow, you hear the faintest little tap.",
       "silhuetas": [
         "tiktik",
         "casa"

@@ -100,9 +100,10 @@ export const Insercao: React.FC<InsercaoProps> = ({ insercao, frame, fps, tempo 
     return seguinte == null || tempo < seguinte;
   };
 
-  const larguraPx = (insercao.largura ?? 0.46) * 1080;
+  const larguraPx = Math.min(0.84, insercao.largura ?? 0.46) * 1080;
   const alturaPx = (insercao.altura ?? 0.2) * 1920;
-  const cx = (insercao.x ?? 0.5) * 1080;
+  const margem = larguraPx / 2 + 76;
+  const cx = Math.min(1080 - margem, Math.max(margem, (insercao.x ?? 0.5) * 1080));
   const cy = (insercao.y ?? 0.5) * 1920;
 
   const envelope: React.CSSProperties = {

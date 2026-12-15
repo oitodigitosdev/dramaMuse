@@ -1,0 +1,62 @@
+{
+  "formato": "r1",
+  "template": "sobreviva",
+  "titulo": "The Fire Snake of the Cane Fields",
+  "comentario_fixado": "Which footprint gave you away?",
+  "descricao": "A cane cutter tries to outrun a snake that follows the heat of each footprint.",
+  "criatura": "the Fire Snake",
+  "local": "the cane fields",
+  "variantes": {
+    "gancho": "would_you",
+    "fecho": "pergunta"
+  },
+  "falas": [
+    {
+      "beat": "gancho",
+      "texto": "Fire coils around your boots. Would you survive this? One of the monsters has escaped. It's the Fire Snake of the cane fields. You blow out your lantern. The flame stays lit in the grass."
+    },
+    {
+      "beat": "aparencia",
+      "texto": "Two pits open in its head. You raise the lantern and both turn toward the glass.\nYou lower it. The snake follows. The cane behind it is black, but the dry straw under its belly hasn't burned."
+    },
+    {
+      "beat": "caca",
+      "texto": "It hunts by heat. You set the lantern down. The coil loosens. You slip one foot out of your boot and press it into the dirt. A blue footprint glows behind you. Then you hear a crackle."
+    },
+    {
+      "beat": "regra",
+      "texto": "If you hear that crackle, leave both boots behind. Never step off the cold stones. The snake will wait for the leather to cool before it looks for your tracks."
+    },
+    {
+      "beat": "fecho",
+      "texto": "At the gate, one stone is missing. You jump the gap. Behind you the blue footprints stop. Then your own boot prints walk past you. You left both boots behind. Would you have survived?"
+    }
+  ],
+  "gancho_tela": "The fire follows your footprints",
+  "planos": [
+    [
+      "The Fire Snake coiled around a farmhand's boots, a single red ember inches from the laces, burnt cane bending behind him",
+      "An adult worker blowing out a lantern while the grass still glows"
+    ],
+    [
+      "The eyeless snake draped across charred stalks",
+      "Two cold pits turning toward a glowing ember"
+    ],
+    [
+      "The snake dips as the lantern is lowered",
+      "Unburnt dry straw under a glowing coil"
+    ],
+    [
+      "One bare foot sliding out of a work boot",
+      "A single hot footprint shining in cold dirt"
+    ],
+    [
+      "An adult farm worker backing over a path of cold stones",
+      "Empty boots encircled by a flame"
+    ],
+    [
+      "An adult leaping a missing stone at a farm gate",
+      "Empty work boots walking past an adult farmer at the gate"
+    ]
+  ]
+}

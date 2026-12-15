@@ -21,7 +21,9 @@ export const Ficha: React.FC<FichaProps> = (props) => {
   const tempo = frame / fps;
 
   // Respiro preto de 1 frame na virada de cena: o corte parece impresso.
+  // A abertura fica de fora para o frame zero nunca escurecer o gancho.
   const brilhoCorte = props.cenas.reduce((acc, cena) => {
+    if (cena.inicio_s <= 0) return acc;
     const local = Math.abs(tempo - cena.inicio_s) * fps;
     return Math.min(acc, interpolate(local, [0, 2], [0.35, 1], {
       extrapolateLeft: "clamp",
@@ -49,6 +51,23 @@ export const Ficha: React.FC<FichaProps> = (props) => {
           </Sequence>
         );
       })}
+
+      {/* O respiro de corte agora cobre a imagem inteira, nao so os graos. */}
+      <AbsoluteFill
+        style={{
+          backgroundColor: "#000000",
+          opacity: Math.max(0, 0.55 * (1 - brilhoCorte)),
+        }}
+      />
+
+      {/* Escurecimento do rodape para a legenda sempre vencer o fundo. */}
+      <AbsoluteFill
+        style={{
+          pointerEvents: "none",
+          background:
+            "linear-gradient(180deg, rgba(0,0,0,0) 58%, rgba(0,0,0,0.18) 72%, rgba(0,0,0,0.66) 100%)",
+        }}
+      />
 
       <AbsoluteFill style={{ opacity: brilhoCorte }}>
         <Grao />

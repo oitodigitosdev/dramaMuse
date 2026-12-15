@@ -1,0 +1,97 @@
+{
+  "formato": "r3",
+  "template": "duelo",
+  "titulo": "The Horseman Took the Wrong Trail",
+  "comentario_fixado": "Would the Horseman win on an open road?",
+  "descricao": "A forest guardian against a headless rider, decided by the old weaknesses of each legend.",
+  "duelo": {
+    "x": {
+      "nome": "Curupira",
+      "poder": "the forest itself",
+      "caca": "a whistle that sounds like a friend",
+      "fraqueza": "iron",
+      "fraqueza_detalhe": "a knife at the trailhead makes him keep his distance"
+    },
+    "y": {
+      "nome": "the Headless Horseman",
+      "poder": "fear",
+      "caca": "hoofbeats behind you, always the same distance away",
+      "fraqueza": "running water",
+      "fraqueza_detalhe": "he cannot cross a stream"
+    }
+  },
+  "veredito": {
+    "vencedor": "Curupira",
+    "virada": "the trail has no beginning"
+  },
+  "variantes": {},
+  "falas": [
+    {
+      "beat": "gancho",
+      "texto": "The horse steps into a hoofprint full of fire. Same broken shoe. Same missing nail. But the Headless Horseman has never ridden this trail. Curupira versus the Headless Horseman. Who wins?"
+    },
+    {
+      "beat": "round_x",
+      "texto": "Curupira whistles from behind the rider. He commands the forest itself. He hunts with a whistle that sounds like a friend. He fears iron. A knife at the trailhead makes him keep his distance."
+    },
+    {
+      "beat": "round_y",
+      "texto": "The Headless Horseman feeds on fear. You hear hoofbeats behind you, always the same distance away. His one limit is running water. He cannot cross a stream."
+    },
+    {
+      "beat": "choque",
+      "texto": "Curupira whistles again. A stream cuts across the trail. The horse shies away from running water and turns back. A second burning hoofprint appears beside the first. The rider looks down. Not a single ember has touched the horse yet."
+    },
+    {
+      "beat": "choque",
+      "texto": "The Horseman throws his blazing pumpkin. Curupira ducks the flames but recoils from the iron buckle on the saddle. The rider tears it free."
+    },
+    {
+      "beat": "choque",
+      "texto": "He swings the iron buckle. Curupira jumps onto a log. The horse follows. Halfway across, the saddle rolls beneath the rider. The buckle held the strap."
+    },
+    {
+      "beat": "veredito",
+      "texto": "Curupira wins. The rider falls into running water. His horse gallops through the burning pumpkin and vanishes between the trees. It comes out behind the rider, saddle still empty, the broken shoe leaving a trail of fire. The trail has no beginning."
+    },
+    {
+      "beat": "fecho",
+      "texto": "The next hoofprint catches fire under your boot. Who do you think wins?"
+    }
+  ],
+  "gancho_tela": "The hoofprints are already burning",
+  "planos": [
+    [
+      "Curupira facing the Headless Horseman, rearing horse at the edge of a stream, red burning pumpkin reflected in ripples",
+      "A broken horseshoe descending into an identical burning hoofprint"
+    ],
+    [
+      "Curupira whistling through his hands",
+      "An iron blade standing upright at the trailhead"
+    ],
+    [
+      "A headless rider lifting a blazing pumpkin",
+      "A horse balking at a running stream"
+    ],
+    [
+      "A forest path bending back to a rushing stream",
+      "A hoof print with a broken rim at the far bank"
+    ],
+    [
+      "A shattered pumpkin against a tree",
+      "Fire glinting on the rider's iron buckle"
+    ],
+    [
+      "An iron buckle swinging just past Curupira as he leaps onto a log",
+      "A loose saddle sliding down the flank of a charging horse"
+    ],
+    [
+      "Curupira watching the rider tumble from the log into running water",
+      "A riderless horse galloping through a burning pumpkin"
+    ],
+    [
+      "A new hoofprint glowing on the path",
+      "A burning hoofprint beneath a boot seen from above"
+    ]
+  ]
+}

@@ -56,7 +56,7 @@ Os dois últimos arquivos são produzidos por `--verificar`. Se você editar ou 
 ## Da premissa à publicação
 
 - **História.** Use `--tema` para indicar uma premissa ou `--avulso` para partir de um roteiro em Markdown. Sem esses argumentos, a geração padrão cria um avulso do dia.
-- **Montagem.** O formato do roteiro e o estilo visual são escolhas separadas. O padrão visual é Dossiê (`dossie`). Animado (`animado`) também está disponível. Veja as [opções de seleção e rotação](AGENTS.md#templates-de-vídeo).
+- **Montagem.** O formato do roteiro e o estilo visual são escolhas separadas. O padrão visual é Dossiê (`dossie`). Também é possível usar Animado (`animado`), Ficha (`ficha`), Atlas (`atlas`) e Roleta (`roleta`). Veja as [opções de seleção e rotação](AGENTS.md#templates-de-vídeo).
 - **Revisão.** O [verificador](src/dramamuse/verificar.py) aplica as regras do [contrato](src/dramamuse/contrato.py). A aprovação local não envia o vídeo a nenhuma rede.
 
 > [!WARNING]
@@ -73,3 +73,51 @@ Para contribuir, crie uma branch a partir de `origin/staging` e abra o pull requ
 A suíte padrão exclui os testes marcados como `slow`. Para validar mudanças de render com mídia real, rode também `.venv/bin/pytest -q -m slow`.
 
 Consulte o [código da CLI](src/dramamuse/cli.py), o [pipeline de geração](src/dramamuse/pipeline.py) e o [guia de CI, instalação e rollback](DEPLOY.md).
+
+## Rotação de vídeos e roteiros
+
+Por padrão o app continua em Dossiê e Espelho. Para alternar os cinco vídeos e os cinco formatos autorais, use estas variáveis no ambiente do job. Remova antes qualquer escolha fixa.
+
+```sh
+unset DRAMAMUSE_TEMPLATE DRAMAMUSE_ROTEIRO
+export DRAMAMUSE_TEMPLATES_ROTACAO=dossie,animado,ficha,atlas,roleta
+export DRAMAMUSE_ROTEIROS_ROTACAO=sobreviva,top5,duelo,pesadelo
+```
+
+A escolha prioriza o formato menos usado no turno nos últimos 14 dias. O desempate usa o total e a ordem configurada. O vídeo limita os roteiros elegíveis. A retomada conserva as duas escolhas. O job com `--modelar` cria uma história original para os formatos autorais. Inclua `espelho` na segunda lista para intercalar referências no Dossiê e no Animado.
+
+O relatório de desempenho mostra as medianas de visualizações, tempo assistido e retenção por combinação de vídeo e roteiro em cada rede. A comparação entre roteiros exclui os casos em que só havia uma opção compatível.
+
+O job só envia à agenda o episódio aprovado por `--verificar`. A publicação automática depende de `DRAMAMUSE_AUTO_AGENDAR=1` e, por padrão, de três liberações consecutivas por composição. Cada recusa reinicia apenas o contador da composição afetada. Uma nova tentativa respeita o horário já registrado em `publicacao.json`.
+
+## Teste offline
+
+Valide os cinco roteiros e exporte um deles para o CLI.
+
+```sh
+.venv/bin/python scripts/piloto_roteiros.py validar piloto/roteiros/*.json
+.venv/bin/python scripts/piloto_roteiros.py exportar piloto/roteiros/r5_atlas.json --saida out/r5.md
+testa --local -C "$PWD" -- env DRAMAMUSE_T2_SO_PROPS=1 DRAMAMUSE_ROTEIRO=sobreviva DRAMAMUSE_TEMPLATE=atlas .venv/bin/dramamuse --avulso out/r5.md --dry-run --out out/teste-r5
+```
+
+| Roteiro | DRAMAMUSE_ROTEIRO | DRAMAMUSE_TEMPLATE |
+|---|---|---|
+| R1 Você sobreviveria? | sobreviva | dossie, ficha ou roleta |
+| R2 Top 5 | top5 | dossie ou animado |
+| R3 Duelo | duelo | dossie ou animado |
+| R4 Pesadelo | pesadelo | animado |
+| R5 Atlas | sobreviva | dossie ou atlas |
+
+R5 usa a variante de R1 com gancho `atlas` e fecho `ordem`.
+Os cinco templates usam a mesma CLI. Os scripts abaixo testam as composições isoladamente.
+No T5 a roda revela a criatura do roteiro aprovado. A escolha fica em `t2/roleta.json`.
+
+```sh
+.venv/bin/python scripts/piloto_ficha.py --dry-run --so-props --saida out/ficha
+.venv/bin/python scripts/piloto_atlas.py --roteiro piloto/atlas_exemplo.json --dry-run --so-props --saida out/atlas
+testa --local -C "$PWD" -- .venv/bin/python scripts/piloto_recortes.py --roteiro piloto/roleta_minimo.json --dry-run --so-props --saida out/roleta
+```
+
+O modo `--dry-run` gera material de teste que reprova na verificação para publicação.
+Para medir a montagem do T1 com FFmpeg, defina `DRAMAMUSE_SEGMENTOS_SEM_PERDA=1` no comando de geração.
+Essa opção usa mais disco temporário e preserva a configuração do encode final. O tempo depende das imagens e da máquina.
