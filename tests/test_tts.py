@@ -314,8 +314,19 @@ def test_sintetizar_gemini_orcamento_no_retry_impede_outra_cena_de_repetir(tmp_p
     falas = ["a", "b"]
     chamadas = {1: 0, 2: 0}
     trava = threading.Lock()
-    retry_orcamento = threading.Event()
+    orcamento_propagado = threading.Event()
     barreira = threading.Barrier(len(falas), timeout=5)
+    real_wait = tts.wait
+
+    def wait_espiao(fs, **kw):
+        prontos, pendentes = real_wait(fs, **kw)
+        if (kw.get("return_when") is tts.FIRST_EXCEPTION
+                and any(not f.cancelled() and isinstance(f.exception(), tts.OrcamentoEsgotado)
+                        for f in prontos)):
+            orcamento_propagado.set()
+        return prontos, pendentes
+
+    monkeypatch.setattr(tts, "wait", wait_espiao)
 
     def cena(cena, dest, voz=None, primeira=True):
         with trava:
@@ -326,10 +337,8 @@ def test_sintetizar_gemini_orcamento_no_retry_impede_outra_cena_de_repetir(tmp_p
         if cena.id == 1 and n == 1:
             raise RuntimeError("falha comum")
         if cena.id == 1:
-            retry_orcamento.set()
             raise tts.OrcamentoEsgotado("sem saldo no retry")
-        retry_orcamento.wait(5)
-        threading.Event().wait(0.05)
+        assert orcamento_propagado.wait(5)
         raise RuntimeError("falha simulada na cena 2")
 
     monkeypatch.setattr(tts, "_gemini_cena", cena)
