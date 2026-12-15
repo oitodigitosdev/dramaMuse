@@ -442,3 +442,18 @@ def test_gesto_narrativo_nao_se_repete_por_tempo_ou_tensao():
         "pose": "parada", "trocas": [
             {"pose": "reage", "na_palavra": "holds", "ocorrencia": 2},
             {"pose": "parada", "na_palavra": "He", "ocorrencia": 3}]}
+
+
+@pytest.mark.parametrize("saida", ["hissed", "road", "loudly"])
+def test_ficha_tem_ocorrencias_independentes_para_entrada_e_saida(saida):
+    minimo = _minimo_t2()
+    minimo["assets"][1]["nomes"] = ["The Fire Snake"]
+    minimo["cenas"][1]["fala"] = (
+        "The road was empty, the trees were silent, then The Fire Snake "
+        f"emerged from the ditch and hissed {saida} again.")
+    props, rico = _props(minimo)
+    piloto.validar_roteiro(rico)
+    cena = _cena(props, "c02")
+    cartao = cena["insercao"]
+    assert cartao["ini"] == pytest.approx(_tempo(props, "c02", "The", 3) - cena["ini"])
+    assert cartao["fim"] == pytest.approx(_tempo(props, "c02", saida, 1 if saida == "loudly" else 2) - cena["ini"])

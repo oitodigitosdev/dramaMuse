@@ -438,7 +438,7 @@ NEGATIVO_RECORTE = (
     "no floor"
 )
 # QA de estilo dos recortes novos contra o mascote (juiz de visão barato).
-PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro")
+PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro", "objeto")
 NOTA_MINIMA_ESTILO = 7.0
 TETO_QA_ESTILO = 12
 ESTADO_JUIZ_NOME = "qa_estilo.json"
@@ -777,9 +777,12 @@ def validar_roteiro(roteiro: dict) -> None:
             if insercao.get("largura") is not None:
                 _exigir(_numero(insercao["largura"]) and 0 < insercao["largura"] <= 1,
                         f"cena {cid}: `largura` da inserção inválida")
-            for chave in ("aparece_na_palavra", "sai_na_palavra"):
-                _validar_palavra(cid, cena["fala"], f"inserção {chave}",
-                                 insercao.get(chave), insercao.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "inserção aparece_na_palavra",
+                             insercao.get("aparece_na_palavra"),
+                             insercao.get("ocorrencia"))
+            sai_occ = insercao.get("sai_ocorrencia", 1)
+            _validar_palavra(cid, cena["fala"], "inserção sai_na_palavra",
+                             insercao.get("sai_na_palavra"), sai_occ)
             linhas_palavra = insercao.get("linhas_na_palavra")
             if linhas_palavra is not None:
                 _exigir(isinstance(linhas_palavra, list)
@@ -2295,6 +2298,12 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                 if pos <= 0.7 * len(palavras):
                     janela = int(insercao_cfg.get("ficha_palavras_janela") or 9)
                     sai = palavras[pos + janela] if pos + janela < len(palavras) else None
+                    occ_sai = None
+                    if sai:
+                        alvo_sai = _normalizar_palavra(sai)
+                        occ_sai = sum(
+                            1 for p in palavras[:pos + janela + 1]
+                            if _normalizar_palavra(p) == alvo_sai)
                     insercao = {
                         "tipo": "ficha",
                         "titulo": titulo_ficha.upper(),
@@ -2310,6 +2319,8 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                         insercao["ocorrencia"] = occ_ficha
                     if sai:
                         insercao["sai_na_palavra"] = sai
+                        if occ_sai and occ_sai > 1:
+                            insercao["sai_ocorrencia"] = occ_sai
                     ficha_feita = True
 
         # gancho: quadro escuro com o whistle + snap zoom no close do mascote
@@ -3970,11 +3981,15 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     indice_sfx = indice
     comando += ["-i", str(sfx)]
 
-    filtros = [
-        (f"[0:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
-         f"apad,atrim=0:{total:.3f},asetpts=N/SR/TB,asplit=2[voz][chave0]"),
-        f"[chave0]aformat=sample_rates={SR}:channel_layouts=mono[chave]",
-    ]
+    cadeia_voz = (f"aformat=sample_rates={SR}:channel_layouts=stereo,"
+                  f"apad,atrim=0:{total:.3f},asetpts=N/SR/TB")
+    if indice_mus is not None:
+        filtros = [
+            f"[0:a]{cadeia_voz},asplit=2[voz][chave0]",
+            f"[chave0]aformat=sample_rates={SR}:channel_layouts=mono[chave]",
+        ]
+    else:
+        filtros = [f"[0:a]{cadeia_voz}[voz]"]
     if indice_mus is not None:
         filtros += [
             (f"[{indice_mus}:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
@@ -4308,7 +4323,7 @@ def _defeito_concreto(resultado) -> bool:
     for chave in ("tem_sombra", "sombra_visivel", "base_ou_chao"):
         if resultado.get(chave) is True:
             return True
-    return False
+    return resultado.get("defeito") is True
 
 
 def _chamar_juiz(juiz, imagem: Path, referencia: Path, sujeito: str | None):
@@ -4619,7 +4634,8 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
         item = {"asset": asset, "pose": pose, "arquivo": arquivo}
         if qa:
             veredito = estado["assets"].get(nome) or {}
-            item["qa_estilo"] = {"nota": veredito.get("nota")}
+            item["qa_estilo"] = {"nota": veredito.get("nota"),
+                                 "defeito": bool(veredito.get("defeito"))}
         return item
 
     for posicao, (asset, nome, pose) in enumerate(plano):
@@ -4850,6 +4866,8 @@ def _qa_estilo_aprovado(qa_estilo) -> bool:
     """Nenhum recorte ficou abaixo do mínimo de estilo (sem juiz = aprovado)."""
     if not isinstance(qa_estilo, dict):
         return True
+    if qa_estilo.get("indisponivel") or qa_estilo.get("sem_nota"):
+        return False
     return not qa_estilo.get("reprovados")
 
 
@@ -5803,10 +5821,12 @@ def _insercao_props(insercao: dict | None, cena: dict,
                              int(insercao.get("ocorrencia") or 1))
     if aparece is not None:
         ini = max(0.0, aparece - cena_ini)
+    sai_occ = insercao.get("sai_ocorrencia", 1)
     sai = _tempo_palavra(palavras, insercao.get("sai_na_palavra"),
-                         int(insercao.get("ocorrencia") or 1))
+                         int(sai_occ or 1))
     if sai is not None:
-        fim = max(ini + 0.5, sai - cena_ini)
+        fim = sai - cena_ini
+    fim = max(fim, ini + 0.5)
     props = {
         "tipo": insercao.get("tipo", "ficha"),
         "titulo": insercao.get("titulo", ""),
@@ -5973,6 +5993,15 @@ def _encaixar_faces_no_quadro(cena_props: dict) -> None:
                                   float(item.get("x", 0.5)))), 4)
         if item.get("papel") == "monstro" and not item.get("chao"):
             _separar_rosto_do_monstro(cena_props, item)
+
+    # Mesmo com a cabeça da criatura inteira no quadro, o corpo dela pode
+    # encobrir o menino. A pista no chão também fica atrás dele até o detalhe.
+    mascote = cena_props.get("mascote")
+    if mascote:
+        for camada in cena_props["camadas"]:
+            if (camada.get("papel") == "monstro" or camada.get("deitado")) and _cobre_rosto(
+                    _enq.caixa_no_quadro(camada), mascote):
+                camada["z"] = min(camada.get("z", 0), mascote.get("z", 0) - 1)
 
 
 def _separar_rosto_do_monstro(cena: dict, monstro: dict) -> None:

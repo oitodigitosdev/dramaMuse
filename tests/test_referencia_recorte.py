@@ -131,6 +131,7 @@ def test_gerar_imagem_runware_envia_data_uri_e_prompt_de_estilo(tmp_path, monkey
     recorte, fundo, sem_ref = chamadas
     assert recorte["referencia"] == DATA_URI
     assert "STYLE REFERENCE ONLY" in recorte["prompt"]
+    assert "cartoon proportions" not in recorte["prompt"]
     assert "do NOT copy the boy's identity" in recorte["prompt"]
     assert "monsters" in recorte["prompt"] and "objects" in recorte["prompt"]
     assert "referencia" not in fundo

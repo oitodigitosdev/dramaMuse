@@ -37,7 +37,7 @@ type Simbolo = "serpente" | "coruja" | "assobio" | "lagrima" | "cao" | "olho" | 
 const simboloDaCriatura = (id: string, nome: string): Simbolo => {
   const chave = `${id} ${nome}`.toLowerCase();
   const regras: [RegExp, Simbolo][] = [
-    [/cobra|serpente|boitat|fogo|snake|fire/, "serpente"],
+    [/cobra|serpent|boitat|snake|viper/, "serpente"],
     [/lechuza|coruja|owl|bruxa|bird/, "coruja"],
     [/silb|assobio|whistl/, "assobio"],
     [/llorona|chor|tear|agua|lago|rio/, "lagrima"],
@@ -45,27 +45,22 @@ const simboloDaCriatura = (id: string, nome: string): Simbolo => {
     [/iara|sereia|mermaid|peixe|fish/, "peixe"],
     [/mula|ferradura|horseshoe/, "ferradura"],
     [/mapinguari|ciclope|cyclops|bicho/, "ciclope"],
-    [/corupira|curupira|veado|deer|caçador/, "pegada"],
+    [/corupira|curupira|veado|deer|caçador|viajante|travel+er|wanderer/, "pegada"],
     [/cavaleiro|headless|horseman|montado|sem.cabeca/, "cavaleiro"],
     [/vigia|guardi|guardian|sentinela|watch/, "olho"],
   ];
   for (const [padrao, simbolo] of regras) {
     if (padrao.test(chave)) return simbolo;
   }
-  // Fallback determinístico: nunca dois vizinhos recebem o mesmo sigilo por acaso.
-  let hash = 0;
-  for (let i = 0; i < chave.length; i++) hash = (hash * 31 + chave.charCodeAt(i)) >>> 0;
-  const opcoes: Simbolo[] = ["sigilo", "olho", "pegada", "serpente", "assobio"];
-  return opcoes[hash % opcoes.length];
+  return "sigilo";
 };
 
 const tracosDoSimbolo: Record<Simbolo, React.ReactNode> = {
   serpente: (
     <>
-      <path d="M-20 12 C-10 12 -8 -8 0 -8 C8 -8 10 12 20 12" />
-      <path d="M-16 -14 C-8 -20 0 -12 6 -18 C10 -22 14 -20 16 -16" />
-      <path d="M14 -16 L20 -20 M14 -16 L19 -12" />
-      <path d="M2 16 L-2 21 M-6 16 L-10 21 M10 16 L6 21" />
+      <path d="M-18 19 C-2 16 17 22 17 10 C17 -3 -14 5 -14 -9 C-14 -18 -5 -21 4 -17 L12 -20 L21 -14 L13 -9 L5 -12 C-10 -17 -8 -6 3 -5 C28 -3 29 21 6 22 Z" />
+      <circle cx={12} cy={-15} r={1.4} />
+      <path d="M19 -13 L24 -11 L28 -12 M24 -11 L26 -8" />
     </>
   ),
   coruja: (
@@ -192,13 +187,14 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
   const base = (indice / total) * 360;
   const alvo = VOLTAS * 360 + ((360 - base) % 360 + 360) % 360;
   const inicioGiro = roleta.ini + 0.24;
+  const anguloInicial = 180 / total;
   const fimGiro = Math.max(inicioGiro + 0.5, roleta.revelar_em);
-  const giro = interpolate(t, [inicioGiro, fimGiro], [0, alvo], {
+  const giro = interpolate(t, [inicioGiro, fimGiro], [anguloInicial, alvo], {
     ...clamp,
     easing: easeOut,
   });
   // Velocidade angular em graus por frame: desfoca a roda no giro rápido.
-  const giroAnterior = interpolate(Math.max(0, t - 1 / fps), [inicioGiro, fimGiro], [0, alvo], {
+  const giroAnterior = interpolate(Math.max(0, t - 1 / fps), [inicioGiro, fimGiro], [anguloInicial, alvo], {
     ...clamp,
     easing: easeOut,
   });
@@ -334,7 +330,7 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
             })}
             {roleta.criaturas.map((criatura, i) => {
               const a = (i / total) * 360;
-              const p = ponto(a, RAIO - 62);
+              const p = ponto(a, RAIO - 104);
               const marcada = i === indice && t >= roleta.revelar_em;
               return (
                 <SimboloCriatura
@@ -343,8 +339,8 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
                   nome={criatura.nome}
                   x={p.x}
                   y={p.y}
-                  cor={marcada ? roleta.cor : "rgba(255,255,255,0.62)"}
-                  escala={1}
+                  cor={marcada ? roleta.cor : "#f6deb0"}
+                  escala={Math.min(2.5, 5 * Math.sin(Math.PI / total))}
                 />
               );
             })}

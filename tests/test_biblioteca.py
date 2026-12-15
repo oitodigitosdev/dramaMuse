@@ -1174,6 +1174,9 @@ def test_recorte_sem_juiz_entra_com_a_nota_sem_juiz(lib, tmp_path):
         gerar_imagem=_rota_imagens([]), juiz_estilo=juiz,
         mascote_dir=mascote)
     assert imagens["qa_estilo"]["indisponivel"] is True
+    assert not PILOTO._biblioteca_apos_qa(
+        {"assets": [asset]}, imagens, saida, "ep", problemas=[], falha_frames=False)
+    assert not PILOTO._qa_estilo_aprovado({"sem_nota": ["monstro"]})
 
     assert PILOTO._importar_novos_na_biblioteca(
         {"assets": [asset]}, imagens["novos"], "ep", saida=saida) == ["monstro__ep"]
@@ -1372,3 +1375,20 @@ def test_importacao_so_depois_de_todos_os_qas(lib, tmp_path):
         roteiro, imagens_reprovadas, saida, "ep3",
         problemas=[], falha_frames=False) is False
     assert biblioteca.obter("monstro__ep3") is None
+
+
+def test_objeto_com_defeito_e_nota_alta_nao_entra_no_catalogo(lib, tmp_path):
+    lib.mkdir(parents=True, exist_ok=True)
+    mascote = _mascote_de_teste(tmp_path / "mascote")
+    asset = {"id": "abobora", "tipo": "recorte", "papel": "objeto",
+             "sujeito": "a pumpkin", "nomes": []}
+    roteiro = {"assets": [asset], "cenas": []}
+    saida = tmp_path / "saida"
+    imagens = PILOTO.preparar_imagens(
+        roteiro, saida, dry_run=False, gerar_imagem=_rota_imagens([]),
+        juiz_estilo=lambda *a: {"nota": 9, "anatomia": False}, mascote_dir=mascote)
+    assert imagens["qa_estilo"]["reprovados"] == ["abobora"]
+    assert not PILOTO._juiz_aprovou(imagens["novos"][0]["qa_estilo"])
+    assert not PILOTO._biblioteca_apos_qa(
+        roteiro, imagens, saida, "ep", problemas=[], falha_frames=False)
+    assert biblioteca.obter("abobora__ep") is None

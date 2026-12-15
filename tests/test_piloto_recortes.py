@@ -2498,3 +2498,16 @@ def test_ajuste_da_janela_preserva_cache_e_sincronia(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="ritmo excessivo"):
         gerar((4, 6))
     assert chamadas == ["one two three"]
+
+
+def test_cobra_e_pista_nao_encobrem_o_menino_na_revelacao():
+    mascote = {"id": "mascote", "x": 0.25, "y": 0.9, "altura": 0.32,
+               "aspecto": 0.49, "z": 0}
+    cobra = {"id": "cobra", "papel": "monstro", "plano": "frente",
+             "x": 0.508, "y": 0.98, "altura": 0.7266, "aspecto": 0.7587, "z": 1}
+    pista = {"id": "pegada", "papel": "objeto", "deitado": True,
+             "x": 0.18, "y": 0.78, "altura": 0.55, "aspecto": 0.4627, "z": 1}
+    cena = {"mascote": mascote, "camadas": [cobra, pista]}
+    piloto._encaixar_faces_no_quadro(cena)
+    assert cobra["z"] < mascote["z"]
+    assert pista["z"] < mascote["z"]

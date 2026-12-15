@@ -280,3 +280,19 @@ def test_mix_dry_run_preserva_sinteticos_offline(tmp_path, monkeypatch):
     assert "musica_sintetizada.wav" in " ".join(chamadas["cmd"])
     fontes = (tmp_path / "fontes_audio.txt").read_text(encoding="utf-8")
     assert "sintetizada" in fontes
+
+
+def test_mix_sem_musica_executa_ffmpeg_real(tmp_path, monkeypatch):
+    import wave
+
+    voz = tmp_path / "voz.wav"
+    with wave.open(str(voz), "wb") as arquivo:
+        arquivo.setparams((1, 2, 16000, 0, "NONE", ""))
+        arquivo.writeframes(b"\x00\x00" * 16000)
+    monkeypatch.setattr(piloto, "_biblioteca_ativa", lambda: None)
+    monkeypatch.setattr(piloto, "_escolher_musica", lambda *args: None)
+    mix = piloto.preparar_mix(
+        _roteiro_mix(), dict(_narracao(), audio=voz), tmp_path,
+        template={"musica": {}}, cauda_s=0.8, dry_run=False)
+    assert mix["musica"] is None
+    assert mix["duracao_s"] == pytest.approx(1.8, abs=0.06)

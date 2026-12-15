@@ -160,7 +160,7 @@ FUNDO_SUFIXO = (
 )
 REFERENCIA_ESTILO_SUFIXO = (
     "Use the attached mascot image as a STYLE REFERENCE ONLY (line weight, outline, "
-    "flat colors, shading and cartoon proportions); do NOT copy the boy's identity, "
+    "flat colors, shading and natural proportions); do NOT copy the boy's identity, "
     "face, hair, clothes or pose onto monsters, animals, objects or other characters. "
     "Keep each subject's own identity and appearance as described in the prompt."
 )
