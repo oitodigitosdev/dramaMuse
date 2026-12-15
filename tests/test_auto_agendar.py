@@ -1359,6 +1359,7 @@ def test_rotacao_publica_cada_avulso_uma_vez_no_proximo_horario(
     monkeypatch.setenv("DRAMAMUSE_ROTEIROS_ROTACAO", "sobreviva,top5,duelo,pesadelo")
     escolhidos = Counter()
     formatos = set()
+    pares = set()
     for i in range(20):
         turno = "manha" if i % 2 == 0 else "noite"
         nome = f"avulso-2026-10-{10 + i // 2:02d}-{turno}"
@@ -1370,12 +1371,15 @@ def test_rotacao_publica_cada_avulso_uma_vez_no_proximo_horario(
         formato = roteiros.validar_escolha(escolha, template_video=video)
         escolhidos[video] += 1
         formatos.add("r5" if video == "atlas" else formato["template"])
+        pares.add((video, formato["template"]))
         episodio_avulso(out, nome, renderer=renderers[video])
         rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
         assert rel["ok"] and rel["id"] == nome
         assert buffer.posts[-1]["dueAt"] == rel["agendar"]
     assert escolhidos == dict.fromkeys(renderers, 4)
     assert formatos == {"sobreviva", "top5", "duelo", "pesadelo", "r5"}
+    assert pares == {(video, formato) for video in renderers
+                     for formato in roteiros.compativeis(video) if formato != "espelho"}
     assert len({post["dueAt"] for post in buffer.posts}) == len(buffer.posts) == 20
 
 

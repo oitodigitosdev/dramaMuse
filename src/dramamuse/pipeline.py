@@ -1165,9 +1165,9 @@ def _render_animado_com_teto(pasta: str, roteiro: dict, *, template: str = "anim
     if estado.get("esgotada"):
         raise rec.Esgotada(rec.mensagem_esgotada(pasta, estado))
     try:
-        return _render_animado(pasta, roteiro, template=template, trilha=trilha, humor=humor,
-                               ct=ct, dry_run=dry_run,
-                               custo_runware=custo_runware)
+        resultado = _render_animado(
+            pasta, roteiro, template=template, trilha=trilha, humor=humor,
+            ct=ct, dry_run=dry_run, custo_runware=custo_runware)
     except custo.OrcamentoEsgotado as erro:
         nome = "T2 animado" if template == "animado" else template
         raise rec.Permanente(f"{nome}: orçamento esgotado ({redigir(str(erro))})") from None
@@ -1175,6 +1175,10 @@ def _render_animado_com_teto(pasta: str, roteiro: dict, *, template: str = "anim
         raise
     except Exception as erro:
         mensagem = redigir(str(erro))
+    else:
+        if resultado.get("mp4"):
+            rec.marcar_ok(pasta, "t2")
+        return resultado
     # Fora do `except`: `registrar_falha` pode levantar `Esgotada` sem encadear
     # a causa crua do piloto (que pode carregar segredo).
     estado = rec.registrar_falha(pasta, "t2", mensagem)
