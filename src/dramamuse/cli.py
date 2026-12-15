@@ -253,6 +253,23 @@ def _modelar(args) -> None:
     from .pipeline import ReferenciaRecusada, rodar_tema
     from .utils import slugify
 
+    from .templates import registro as videos
+    from .roteiros import registro as roteiros
+
+    if os.getenv(roteiros.ENV_ROTACAO) or os.getenv(roteiros.ENV_FIXO) or os.getenv(
+            "DRAMAMUSE_TEMPLATES_ROTACAO") or os.getenv("DRAMAMUSE_TEMPLATE"):
+        tema = args.tema or avulsos.tema_do_dia()
+        pasta = pipeline.pasta_preflight(tema, args.out)
+        video = videos.escolher(args.out, pasta, persistir=False)
+        escolha = roteiros.escolher(args.out, pasta, video, persistir=False)
+        if escolha["template"] != roteiros.PADRAO:
+            if args.referencia:
+                raise SystemExit("referência explícita exige roteiro espelho e vídeo compatível")
+            print(f"Rotação escolheu {video} e {escolha['template']}. Gerando avulso original.")
+            return rodar_tema(tema, args.out, voz=args.voz, bgm=args.musica,
+                              dry_run=args.dry_run, reaproveitar=args.reaproveitar,
+                              teto_usd=args.teto_usd)
+
     raiz = referencias.raiz_padrao()
     referencia_explicita = args.referencia
     preferida = referencia_explicita

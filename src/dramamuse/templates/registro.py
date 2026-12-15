@@ -1,9 +1,9 @@
 """Registro de templates de video e a escolha do template de cada episodio.
 
 O template e o desenho visual do short: `dossie` (T1, o render Remotion/ffmpeg
-que ja existe) e `animado` (T2, recortes animados; o adaptador do pipeline fica
-em `pipeline._render_animado`). Os dois estao "ativo" e entram na rotacao. O id
-escolhido vai para
+que ja existe), `animado` (T2, recortes animados; o adaptador do pipeline fica
+em `pipeline._render_animado`), `ficha` (T3), `atlas` (T4) e `roleta` (T5).
+Os cinco estao "ativo" e entram na rotacao. O id escolhido vai para
 `template.json` na pasta do episodio (retomada mantem) e para o campo `template`
 do `manifesto.json`.
 
@@ -12,6 +12,11 @@ rotacao (`DRAMAMUSE_TEMPLATES_ROTACAO`) > padrao `dossie`. A rotacao so
 considera templates com status "ativo" e prefere o que tem menos escolhas
 no turno, com desempate pela contagem global e pela ordem configurada.
 So contam pastas canonicas com `origem == "rotacao"` nos ultimos 14 dias.
+
+A compatibilidade de roteiro e validada por `roteiros.registro`: T3 ficha, T4
+atlas e T5 roleta so aceitam o roteiro `sobreviva` (com as variantes exigidas
+pelo formato). O pipeline precisa de um adaptador para cada id novo antes de
+entrar em `TEMPLATES_TRATADOS`.
 """
 from __future__ import annotations
 
@@ -25,6 +30,12 @@ import time
 
 ARQUIVO = "template.json"
 PADRAO = "dossie"
+RENDERERS_KIT = {
+    "animado": "remotion_t2",
+    "ficha": "remotion_t3",
+    "atlas": "remotion_t4",
+    "roleta": "remotion_t5",
+}
 JANELA_DIAS = 14
 STATUS_VALIDOS = ("piloto", "ativo", "aposentado")
 ENV_PILOTO = "DRAMAMUSE_TEMPLATES_PILOTO"
@@ -62,6 +73,9 @@ class Template:
 REGISTRO = (
     Template("dossie", "T1 Dossiê", "ativo"),
     Template("animado", "T2 Animado", "ativo"),
+    Template("ficha", "T3 Ficha", "ativo"),
+    Template("atlas", "T4 Atlas", "ativo"),
+    Template("roleta", "T5 Roleta", "ativo"),
 )
 
 

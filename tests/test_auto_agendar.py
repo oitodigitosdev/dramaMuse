@@ -1342,3 +1342,49 @@ def test_agendar_evita_verified_duplicado_com_recibo_vigente_e_cai_no_fallback(t
     rel2 = auto_agendar.agendar(p2, agora=AGORA, canais=["youtube"], publicar_fn=pub, out=str(out))
     assert rel2["ok"] is True and len(chamadas) == 1
 
+
+
+def test_rotacao_publica_cada_avulso_uma_vez_no_proximo_horario(
+        tmp_path, buffer, monkeypatch):
+    from collections import Counter
+    from dramamuse.roteiros import registro as roteiros
+    from dramamuse.templates import registro as videos
+
+    out = tmp_path / "out"
+    renderers = dict(dossie="remotion_m4", animado="remotion_t2", ficha="remotion_t3",
+                     atlas="remotion_t4", roleta="remotion_t5")
+    monkeypatch.delenv("DRAMAMUSE_TEMPLATE", raising=False)
+    monkeypatch.delenv("DRAMAMUSE_ROTEIRO", raising=False)
+    monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", ",".join(renderers))
+    monkeypatch.setenv("DRAMAMUSE_ROTEIROS_ROTACAO", "sobreviva,top5,duelo,pesadelo")
+    escolhidos = Counter()
+    formatos = set()
+    for i in range(20):
+        turno = "manha" if i % 2 == 0 else "noite"
+        nome = f"avulso-2026-10-{10 + i // 2:02d}-{turno}"
+        pasta = str(out / nome)
+        video = videos.escolher(str(out), pasta)
+        escolha = roteiros.escolher(str(out), pasta, video)
+        assert roteiros.escolher(str(out), pasta, video) == escolha
+        assert videos.escolher(str(out), pasta) == video
+        formato = roteiros.validar_escolha(escolha, template_video=video)
+        escolhidos[video] += 1
+        formatos.add("r5" if video == "atlas" else formato["template"])
+        episodio_avulso(out, nome, renderer=renderers[video])
+        rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+        assert rel["ok"] and rel["id"] == nome
+        assert buffer.posts[-1]["dueAt"] == rel["agendar"]
+    assert escolhidos == dict.fromkeys(renderers, 4)
+    assert formatos == {"sobreviva", "top5", "duelo", "pesadelo", "r5"}
+    assert len({post["dueAt"] for post in buffer.posts}) == len(buffer.posts) == 20
+
+
+@pytest.mark.parametrize("renderer", ["remotion_t3", "remotion_t4", "remotion_t5"])
+def test_template_novo_nao_herda_liberacoes_do_dossie(tmp_path, buffer, monkeypatch, renderer):
+    out = tmp_path / "out"
+    pasta = episodio_avulso(out, "avulso-2026-10-24", renderer=renderer)
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    (out / "liberacoes.json").write_text(json.dumps({"seguidas": 10}))
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["esperando"] and rel["liberacoes_seguidas"] == 0
+    assert not buffer.posts and not buffer.uploads

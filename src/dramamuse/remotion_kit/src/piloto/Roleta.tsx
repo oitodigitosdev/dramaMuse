@@ -51,7 +51,7 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
   });
   const desfoqueGiro = Math.min(5, Math.abs(giro - giroAnterior) * 0.12);
 
-  const saida = interpolate(t, [roleta.fim - 0.4, roleta.fim], [1, 0], clamp);
+  const saida = interpolate(t, [roleta.fim - 0.18, roleta.fim], [1, 0], clamp);
   const revelou = t >= roleta.revelar_em;
   const desdeRevelou = Math.max(0, t - roleta.revelar_em);
 
@@ -61,7 +61,7 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
     ...clamp,
     easing: easeOut,
   });
-  const cartao = interpolate(desdeRevelou, [0.04, 0.28], [0, 1], {
+  const cartao = interpolate(desdeRevelou, [0.02, 0.15], [0, 1], {
     ...clamp,
     easing: easeOut,
   });
@@ -75,11 +75,11 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
     ...clamp,
     easing: Easing.in(Easing.cubic),
   });
-  const desfoqueSaida = interpolate(t, [roleta.fim - 0.28, roleta.fim], [0, 7], clamp);
+  const desfoqueSaida = interpolate(t, [roleta.fim - 0.14, roleta.fim], [0, 7], clamp);
   const impulso = roleta.fim - roleta.revelar_em;
   const pushRetrato = interpolate(desdeRevelou, [0, Math.max(0.4, impulso)], [1, 1.08], clamp);
 
-  const titulo = roleta.pergunta.toUpperCase();
+  const titulo = (roleta.pergunta.split(/[.!]\s+/).pop() || roleta.pergunta).toUpperCase();
   const fonteTitulo = titulo.length > 26 ? 58 : titulo.length > 18 ? 70 : 82;
   const fadeTitulo = interpolate(t, [0, 0.3], [0.9, 1], clamp);
 

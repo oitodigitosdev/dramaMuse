@@ -270,7 +270,7 @@ const CenaAtlas: React.FC<{
         {tipo === "sinal" ? <Sinal sinal={props.sinal} centro={centro} local_s={local_s} /> : null}
       </Camera>
 
-      {tipo === "abertura" ? (
+      {tipo === "abertura" && local_s < 4.5 ? (
         <Abertura
           pais={props.pais}
           pais_exibicao={props.pais_exibicao}

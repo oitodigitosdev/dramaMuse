@@ -389,6 +389,11 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
       </>
     );
   } else {
+    const quantidade = props.pergunta.trim().split(/\s+/).length;
+    const primeira = props.palavras[props.palavras.length - quantidade]?.inicio_s ?? cena.inicio_s;
+    const entrada = Math.max(cena.inicio_s, Math.min(primeira - 0.35, cena.fim_s - 2.6));
+    const perguntaTempo = tempo - entrada;
+    const aproximacao = Math.min(1, localTempo / Math.max(1, entrada - cena.inicio_s));
     conteudo = (
       <>
         <Criatura
@@ -396,20 +401,24 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           progresso={progresso}
           localFrame={frame}
           destaque
-          altura={0.43}
+          altura={perguntaTempo < 0 ? 0.48 + aproximacao * 0.12 : 0.43}
           baseY={0.74}
         />
-        <Pergunta pergunta={props.pergunta} tempo={localTempo} />
-        <Carimbo
-          texto="YOUR CHOICE"
-          inicio_s={0.5}
-          tempo={localTempo}
-          fps={fps}
-          tamanho={58}
-          giro={-7}
-          esquerda="50%"
-          topo="68%"
-        />
+        {perguntaTempo >= 0 && (
+          <>
+            <Pergunta pergunta={props.pergunta} tempo={perguntaTempo} />
+            <Carimbo
+              texto="YOUR CHOICE"
+              inicio_s={0.5}
+              tempo={perguntaTempo}
+              fps={fps}
+              tamanho={58}
+              giro={-7}
+              esquerda="50%"
+              topo="68%"
+            />
+          </>
+        )}
       </>
     );
   }

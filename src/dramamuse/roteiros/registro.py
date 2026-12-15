@@ -1,12 +1,19 @@
 """Registro de templates de roteiro e a escolha do roteiro de cada episodio.
 
 O catalogo (`catalogo.json`, neste pacote) lista os formatos de roteiro (R0
-Espelho do Viral, R1 Voce Sobreviveria, ...). Cada entrada declara status,
-versao, duracao alvo, templates de video compativeis, batidas, variantes de
-slot e a metrica extra que a analise de desempenho acompanha. O id escolhido
-vai para `roteiro_template.json` na pasta do episodio
-(retomada mantem) e para o campo `roteiro_template` do `manifesto.json` e do
-`roteiro.json`.
+Espelho do Viral, R1 Voce Sobreviveria, R2 Top 5, R3 Duelo, R4 Pesadelo). R5
+nao e uma entrada propria: e a variante de R1 com `gancho=atlas` e
+`fecho=ordem`. Cada entrada declara status, versao, duracao alvo, templates de
+video compativeis, batidas, variantes de slot, as variantes obrigatorias por
+template de video (`variantes_obrigatorias`) e a metrica extra que a analise de
+desempenho acompanha. O id escolhido vai para `roteiro_template.json` na pasta
+do episodio (retomada mantem) e para o campo `roteiro_template` do
+`manifesto.json` e do `roteiro.json`.
+
+Formato + variantes: `ficha` (T3), `atlas` (T4) e `roleta` (T5) so aceitam
+`sobreviva`; `atlas` exige `gancho=atlas` e `fecho=ordem` (R5), enquanto
+`ficha` e `roleta` exigem `gancho=would_you` e `fecho=pergunta`. `roleta` nao
+aparece em nenhum outro roteiro.
 
 Ordem da escolha (`escolher`): retomada > fixo (`DRAMAMUSE_ROTEIRO`) >
 rotacao (`DRAMAMUSE_ROTEIROS_ROTACAO`) > padrao `espelho`. A rotacao so
@@ -18,11 +25,12 @@ gravacao reusam os helpers de `templates.registro`.
 Se o template escolhido nao for compativel com o template de video do episodio,
 cai para o primeiro ativo compativel (ou `espelho` quando ativo e compativel) e grava
 `origem == "compatibilidade"`. Sem nenhum compativel, `escolher` levanta
-ValueError.
+ValueError. Uma rotacao explicita que nao tenha nenhum roteiro compativel tambem
+falha com ValueError acionavel, em vez de cair no padrao em silencio.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import hashlib
 import json
 import math
@@ -53,6 +61,8 @@ class TemplateRoteiro:
     batidas: tuple[str, ...]
     variantes: dict[str, tuple[str, ...]]
     metrica_extra: str | None = None
+    variantes_obrigatorias: dict[str, dict[str, str]] = field(
+        default_factory=dict)
 
 
 def _erro(mensagem: str) -> ValueError:
@@ -108,6 +118,51 @@ def _metrica_extra(valor, id_: str) -> str | None:
     return valor
 
 
+def _variantes_obrigatorias(
+    valor, id_: str, variantes: dict[str, tuple[str, ...]],
+    videos_compativeis: tuple[str, ...],
+) -> dict[str, dict[str, str]]:
+    """Exigencias de variante por template de video (ex.: R5 para T4 atlas).
+
+    Cada chave e um template de video declarado em `videos_compativeis`; os
+    valores exigidos precisam existir nas opcoes de `variantes`. O JSON aceita
+    `null`/ausente como "nenhuma exigencia".
+    """
+    if valor is None:
+        return {}
+    if not isinstance(valor, dict):
+        raise _erro(f"{id_}: variantes_obrigatorias deve ser um objeto")
+    saida: dict[str, dict[str, str]] = {}
+    for video, exigidas in valor.items():
+        if not isinstance(video, str) or not video.strip():
+            raise _erro(f"{id_}: variantes_obrigatorias com video invalido")
+        video = video.strip()
+        if video not in videos_compativeis:
+            aceitos = ", ".join(videos_compativeis)
+            raise _erro(
+                f"{id_}: variantes_obrigatorias usa o video {video!r}, que nao "
+                f"esta em videos_compativeis; aceitos: {aceitos}")
+        if not isinstance(exigidas, dict) or not exigidas:
+            raise _erro(
+                f"{id_}: variantes_obrigatorias[{video!r}] deve ser um objeto "
+                "nao vazio")
+        mapeado: dict[str, str] = {}
+        for slot, opcao in exigidas.items():
+            if slot not in variantes:
+                conhecidos = ", ".join(variantes) or "nenhum"
+                raise _erro(
+                    f"{id_}: variantes_obrigatorias[{video!r}] usa o slot "
+                    f"{slot!r}, que nao existe; slots validos: {conhecidos}")
+            if opcao not in variantes[slot]:
+                opcoes = ", ".join(variantes[slot])
+                raise _erro(
+                    f"{id_}: variantes_obrigatorias[{video!r}] {slot}={opcao!r} "
+                    f"invalida; use {opcoes}")
+            mapeado[slot] = opcao
+        saida[video] = mapeado
+    return saida
+
+
 def carregar(caminho: str = CATALOGO_PADRAO) -> tuple[TemplateRoteiro, ...]:
     """Le e valida o catalogo; ValueError claro quando algum campo quebra."""
     try:
@@ -146,16 +201,20 @@ def carregar(caminho: str = CATALOGO_PADRAO) -> tuple[TemplateRoteiro, ...]:
             raise _erro(f"{id_}: videos_compativeis deve ser uma lista nao vazia")
         if any(not isinstance(v, str) or not v.strip() for v in compat):
             raise _erro(f"{id_}: videos_compativeis so aceita strings")
+        videos = tuple(v.strip() for v in compat)
+        variantes = _variantes(bruto.get("variantes"), id_)
         templates.append(TemplateRoteiro(
             id=id_,
             nome=nome.strip(),
             status=status,
             versao=versao,
             duracao_s=_duracao(bruto.get("duracao_s"), id_),
-            videos_compativeis=tuple(v.strip() for v in compat),
+            videos_compativeis=videos,
             batidas=_textos(bruto.get("batidas"), id_, "batidas"),
-            variantes=_variantes(bruto.get("variantes"), id_),
+            variantes=variantes,
             metrica_extra=_metrica_extra(bruto.get("metrica_extra"), id_),
+            variantes_obrigatorias=_variantes_obrigatorias(
+                bruto.get("variantes_obrigatorias"), id_, variantes, videos),
         ))
     if not any(t.status == "ativo" for t in templates):
         raise _erro("ao menos um template precisa estar com status 'ativo'")
@@ -185,12 +244,51 @@ def compativeis(template_video: str) -> list[str]:
             if template_video in template.videos_compativeis]
 
 
-def validar_escolha(dados, *, contexto: str = "roteiro_template") -> dict:
+def variantes_obrigatorias(
+    template: TemplateRoteiro, template_video: str | None,
+) -> dict[str, str]:
+    """Variantes que o formato de video exige do roteiro (vazio se nao ha)."""
+    if not template_video:
+        return {}
+    return dict(template.variantes_obrigatorias.get(template_video, {}))
+
+
+def _exigir_compatibilidade(
+    template: TemplateRoteiro, template_video: str,
+    variantes: dict[str, str], contexto: str,
+) -> None:
+    """ValueError acionavel quando video ou variantes nao batem com o roteiro."""
+    if template_video not in template.videos_compativeis:
+        aceitos = ", ".join(template.videos_compativeis)
+        raise ValueError(
+            f"{contexto}: roteiro {template.id} nao e compativel com o template "
+            f"de video {template_video!r}; aceita: {aceitos}")
+    exigidas = template.variantes_obrigatorias.get(template_video, {})
+    if not exigidas:
+        return
+    divergentes = {slot: valor for slot, valor in exigidas.items()
+                   if variantes.get(slot) != valor}
+    if not divergentes:
+        return
+    esperado = ", ".join(f"{slot}={valor}"
+                         for slot, valor in exigidas.items())
+    veio = ", ".join(f"{slot}={variantes.get(slot)!r}" for slot in exigidas)
+    raise ValueError(
+        f"{contexto}: roteiro {template.id} com o template de video "
+        f"{template_video!r} exige {esperado}; veio {veio}")
+
+
+def validar_escolha(
+    dados, *, contexto: str = "roteiro_template",
+    template_video: str | None = None,
+) -> dict:
     """Valida `{template, versao, variantes}` contra o catalogo e canoniza.
 
     `template` e `versao` precisam existir no catalogo com a mesma versao; cada
     variante fornecida precisa ser um slot conhecido e uma opcao valida. Slots
     omitidos continuam omitidos: o registro guarda exatamente o que veio.
+    Com `template_video`, o roteiro precisa ser compativel com o video e trazer
+    as variantes obrigatorias daquele formato (ex.: R5 para T4 atlas).
     """
     if not isinstance(dados, dict):
         raise ValueError(
@@ -223,18 +321,21 @@ def validar_escolha(dados, *, contexto: str = "roteiro_template") -> dict:
                 f"{contexto}: variante {slot}={opcao!r} invalida em "
                 f"{template.id}; use {opcoes}")
         variantes[slot] = opcao
+    if template_video:
+        _exigir_compatibilidade(template, template_video, variantes, contexto)
     return {"template": template.id, "versao": versao, "variantes": variantes}
 
 
-def formato_para_prompt(escolha) -> dict:
+
+def formato_para_prompt(escolha, template_video: str | None = None) -> dict:
     """Dados editoriais do catalogo para o prompt do roteiro avulso/piloto."""
-    canonica = validar_escolha(escolha)
+    canonica = validar_escolha(escolha, template_video=template_video)
     template = obter(canonica["template"])
     return {
         "template": template.id,
         "nome": template.nome,
         "versao": template.versao,
-        "duracao_s": template.duracao_s,
+        "duracao_s": {"atlas": (61, 72), "ficha": (56, 67)}.get(template_video, template.duracao_s),
         "batidas": list(template.batidas),
         "variantes": dict(canonica["variantes"]),
     }
@@ -265,14 +366,21 @@ def _slug(pasta_episodio: str) -> str:
     return nome[1:].split(".staging-", 1)[0] if nome.startswith(".") else nome
 
 
-def _ler_retomada(pasta_episodio: str) -> dict | None:
-    """Escolha gravada em `roteiro_template.json` (se valida)."""
+def _ler_retomada(
+    pasta_episodio: str, template_video: str | None = None,
+) -> dict | None:
+    """Escolha gravada em `roteiro_template.json` (se valida).
+
+    Com `template_video`, a retomada tambem precisa ser compativel com o video e
+    trazer as variantes obrigatorias daquele formato; senao ValueError.
+    """
     try:
         with open(os.path.join(pasta_episodio, ARQUIVO), encoding="utf-8") as f:
             dados = json.load(f)
     except FileNotFoundError:
         return None
-    escolha = validar_escolha(dados, contexto=ARQUIVO)
+    escolha = validar_escolha(
+        dados, contexto=ARQUIVO, template_video=template_video)
     return {**escolha, "origem": dados.get("origem")}
 
 
@@ -289,6 +397,20 @@ def _escolher_variantes(template: TemplateRoteiro, slug: str) -> dict[str, str]:
         semente = hashlib.sha256(f"{slug}|{slot}".encode("utf-8")).hexdigest()
         escolhidas[slot] = opcoes[int(semente, 16) % len(opcoes)]
     return escolhidas
+
+
+def _variantes_para(
+    template: TemplateRoteiro, template_video: str | None, slug: str,
+) -> dict[str, str]:
+    """Sorteio do slug com as exigencias do formato de video por cima.
+
+    Para T4 atlas isso fixa R5 (`gancho=atlas`, `fecho=ordem`); para T3 ficha e
+    T5 roleta, `gancho=would_you` e `fecho=pergunta`.
+    """
+    variantes = _escolher_variantes(template, slug)
+    variantes.update(variantes_obrigatorias(template, template_video))
+    return variantes
+
 
 
 def _compativel(template: TemplateRoteiro, template_video: str | None) -> bool:
@@ -308,6 +430,26 @@ def _primeiro_compativel(template_video: str) -> TemplateRoteiro | None:
     return None
 
 
+def _erro_rotacao_sem_candidato(
+    rotacao: str, template_video: str | None, motivos: list[str],
+) -> ValueError:
+    """Erro acionavel quando a rotacao explicita nao tem roteiro compativel."""
+    alvo = (f" com o template de video {template_video!r}"
+            if template_video else "")
+    ativos = [template.id for template in CATALOGO
+              if template.status == "ativo"
+              and (not template_video
+                   or template_video in template.videos_compativeis)]
+    aceitos = ", ".join(ativos) or "nenhum"
+    detalhes = "; ".join(motivos) if motivos else "nenhum roteiro elegivel"
+    return ValueError(
+        f"{ENV_ROTACAO}={rotacao!r} sem roteiro ativo compativel{alvo}: "
+        f"{detalhes}. Roteiros ativos que aceitam esse video: {aceitos}. "
+        "Para um formato novo, declare o video em videos_compativeis (e as "
+        "variantes obrigatorias) do roteiro ou use DRAMAMUSE_ROTEIRO/roteiro "
+        "avulso.")
+
+
 def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
              *, persistir: bool = True, exigido: dict | None = None) -> dict:
     """Decide o template de roteiro, as variantes e registra em disco.
@@ -319,7 +461,9 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
     `avulso`; na retomada, precisa concordar exatamente com o arquivo em disco
     (nada e relabelado). Devolve `{"template", "versao", "variantes", "origem"}`.
     """
-    alvo = validar_escolha(exigido, contexto="roteiro avulso") if exigido is not None else None
+    alvo = (validar_escolha(exigido, contexto="roteiro avulso",
+                            template_video=template_video)
+            if exigido is not None else None)
     slug = _slug(pasta_episodio)
 
     def registrar(template: TemplateRoteiro, origem: str,
@@ -336,7 +480,7 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
             "template": template.id,
             "versao": template.versao,
             "variantes": (variantes if variantes is not None
-                          else _escolher_variantes(template, slug)),
+                          else _variantes_para(template, template_video, slug)),
             "origem": origem,
         }
         if persistir:
@@ -358,7 +502,7 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
                 f"de video {template_video!r}")
         return registrar(substituto, "compatibilidade")
 
-    retomada = _ler_retomada(pasta_episodio)
+    retomada = _ler_retomada(pasta_episodio, template_video)
     if retomada is not None:
         if alvo is not None:
             for campo in ("template", "versao", "variantes"):
@@ -367,10 +511,7 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
                         f"roteiro_template em disco conflita com o roteiro "
                         f"avulso em {campo}: disco={retomada.get(campo)!r} "
                         f"avulso={alvo[campo]!r}; a retomada nao e relabelada")
-        template = obter(retomada["template"])
-        if _compativel(template, template_video):
-            return retomada
-        raise ValueError(f"retomada de {template.id} incompativel com {template_video}")
+        return retomada
 
     fixo = (os.environ.get(ENV_FIXO) or "").strip()
     if fixo:
@@ -385,6 +526,7 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
     rotacao = (os.environ.get(ENV_ROTACAO) or "").strip()
     if rotacao:
         candidatos: list[str] = []
+        motivos: list[str] = []
         for bruto in rotacao.split(","):
             nome = bruto.strip()
             if not nome:
@@ -393,16 +535,27 @@ def escolher(out_dir: str, pasta_episodio: str, template_video: str | None,
             if template.status != "ativo":
                 print(f"Aviso: roteiro {template.id} não está ativo "
                       f"(status {template.status}); ignorado na rotação")
+                motivos.append(f"{template.id} (status {template.status})")
                 continue
-            if _compativel(template, template_video) and template.id not in candidatos:
-                candidatos.append(template.id)
+            if _compativel(template, template_video):
+                if template.id not in candidatos:
+                    candidatos.append(template.id)
+            else:
+                aceitos = ", ".join(template.videos_compativeis)
+                motivos.append(
+                    f"{template.id} (aceita apenas: {aceitos})")
+        if not candidatos:
+            raise _erro_rotacao_sem_candidato(rotacao, template_video, motivos)
         if len(candidatos) == 1:
             return registrar(obter(candidatos[0]), "rotacao_unica")
-        if candidatos:
-            por_turno, total = video_registro._contar_episodios(
-                out_dir, slug, candidatos, arquivo=ARQUIVO, chave="template")
-            # Em empate nas duas contagens, min preserva a ordem da variavel.
-            escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
-            return registrar(obter(escolhido), "rotacao")
+        por_turno, total = video_registro._contar_episodios(
+            out_dir, slug, candidatos, arquivo=ARQUIVO, chave="template")
+        # Em empate nas duas contagens, min preserva a ordem da variavel.
+        escolhido = min(candidatos, key=lambda tid: (por_turno[tid], total[tid]))
+        return registrar(obter(escolhido), "rotacao")
 
+    if alvo is not None:
+        solicitado = obter(alvo["template"])
+        if solicitado.status == "ativo":
+            return registrar(solicitado, "avulso")
     return resolver_compatibilidade(obter(PADRAO), "padrao")

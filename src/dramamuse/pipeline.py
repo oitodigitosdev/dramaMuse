@@ -262,7 +262,7 @@ def _mudou_modo_ou_referencia(novo: dict, salvo: dict) -> bool:
 
 def _t2_modelado_adulto(template: str | None, roteiro: dict) -> bool:
     """O T2 (animado) nao reusa modelado com fala em 1a pessoa de vida adulta."""
-    if template != "animado" or not eh_modelado(roteiro):
+    if template not in ("animado", "roleta") or not eh_modelado(roteiro):
         return False
     from . import modelado as modelado_mod
     return bool(modelado_mod.falas_com_marca_de_adulto(roteiro))
@@ -299,16 +299,21 @@ def roteiro_salvo_na_retomada(tema: str, out_dir: str,
     return salvo
 
 
-def exigir_mascote_antes_de_modelar(tema: str, out_dir: str) -> None:
-    """Aplica o pré-requisito do T2 antes do LLM que prepara a referência viral."""
+def pasta_preflight(tema: str, out_dir: str) -> str:
+    """A mesma retomada que rodar_tema vai usar, sem gravar a escolha."""
     from . import recuperacao as rec
 
     slug = slugify(tema)
     destino = os.path.join(out_dir, slug)
     pasta = None if _episodio_pronto(destino) else rec.pasta_retomada(out_dir, slug)
     # Um episódio concluído não transfere seu template para um staging novo.
-    pasta = pasta or os.path.join(out_dir, f".{slug}.staging-preflight")
-    if templates_registro.escolher(out_dir, pasta, persistir=False) == "animado":
+    return pasta or os.path.join(out_dir, f".{slug}.staging-preflight")
+
+
+def exigir_mascote_antes_de_modelar(tema: str, out_dir: str) -> None:
+    """Confere as poses antes do LLM que prepara a referência viral."""
+    pasta = pasta_preflight(tema, out_dir)
+    if templates_registro.escolher(out_dir, pasta, persistir=False) in ("animado", "roleta"):
         from .templates import animado
 
         animado.exigir_mascote(dry_run=False)
@@ -556,6 +561,32 @@ def vozes_personagem(roteiro: dict, ct=None) -> list[str | None] | None:
 
 def _palavras(roteiro: dict) -> int:
     return sum(len(str(c.get("fala", "")).split()) for c in roteiro.get("cenas", []))
+
+
+def problemas_composicao(dados: dict, template: str) -> list[str]:
+    """Restrições narrativas do kit, antes de Jev, direção de arte e voz."""
+    if template not in ("ficha", "atlas", "roleta"):
+        return []
+    cenas = dados.get("cenas")
+    if not isinstance(cenas, list) or not 6 <= len(cenas) <= 8:
+        return ["Use six to eight scenes."]
+    if any(not isinstance(c, dict) or not isinstance(c.get("fala"), str)
+           or not c["fala"].strip() for c in cenas):
+        return ["Give each scene a non-empty spoken line."]
+    falas = [c["fala"].strip() for c in cenas]
+    if template == "roleta":
+        inicio, pergunta, _ = falas[0].partition("?")
+        if not pergunta or len(inicio.split()) > 10:
+            return ["Begin with a physical action, then ask a question within the first ten words."]
+    if template == "atlas":
+        if not any(parte in falas[-2] for parte in re.findall(
+                r"\b[A-Z]{2,}(?: [A-Z]+)+", falas[0])):
+            return ["Repeat the uppercase survival command from scene one in the penultimate scene."]
+        if len(falas) == 6 and not any(re.search(r"[.!?]\s+", f) for f in falas[2:4]):
+            return ["Split the legend into three beats using full sentences."]
+    if template == "ficha" and not falas[-1].endswith("?"):
+        return ["End the last scene with the survival question."]
+    return []
 
 
 def problemas_duracao_formato(dados: dict, formato: dict) -> list[str]:
@@ -1114,10 +1145,10 @@ def _trilha_da_retomada(gravada: dict, bgm: str | None) -> str:
 # desvia para `_render_animado` logo depois do prologo comum (roteiro, Jev,
 # trilha). O teste de despacho garante que todo id do registro esta nesta lista;
 # um id novo no registro sem tratamento reprova o teste, nao o job.
-TEMPLATES_TRATADOS = ("dossie", "animado")
+TEMPLATES_TRATADOS = ("dossie", "animado", "ficha", "atlas", "roleta")
 
 
-def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
+def _render_animado_com_teto(pasta: str, roteiro: dict, *, template: str = "animado", trilha: str | None,
                              humor: str = "", ct, dry_run: bool,
                              custo_runware: dict | None = None) -> dict:
     """Aciona o piloto do T2 com o checkpoint de recuperação do episódio.
@@ -1134,11 +1165,12 @@ def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
     if estado.get("esgotada"):
         raise rec.Esgotada(rec.mensagem_esgotada(pasta, estado))
     try:
-        return _render_animado(pasta, roteiro, trilha=trilha, humor=humor,
+        return _render_animado(pasta, roteiro, template=template, trilha=trilha, humor=humor,
                                ct=ct, dry_run=dry_run,
                                custo_runware=custo_runware)
     except custo.OrcamentoEsgotado as erro:
-        raise rec.Permanente(f"T2 animado: orçamento esgotado ({redigir(str(erro))})") from None
+        nome = "T2 animado" if template == "animado" else template
+        raise rec.Permanente(f"{nome}: orçamento esgotado ({redigir(str(erro))})") from None
     except (rec.Esgotada, rec.Permanente):
         raise
     except Exception as erro:
@@ -1147,11 +1179,11 @@ def _render_animado_com_teto(pasta: str, roteiro: dict, *, trilha: str | None,
     # a causa crua do piloto (que pode carregar segredo).
     estado = rec.registrar_falha(pasta, "t2", mensagem)
     raise RuntimeError(
-        f"T2 animado: tentativa {estado['tentativas']['t2']}/"
+        f"{template}: tentativa {estado['tentativas']['t2']}/"
         f"{estado['teto']['t2']} falhou: {mensagem}") from None
 
 
-def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
+def _render_animado(pasta: str, roteiro: dict, *, template: str = "animado", trilha: str | None,
                     humor: str = "", ct, dry_run: bool,
                     custo_runware: dict | None = None) -> dict:
     """T2 Animado: o piloto faz narracao, imagens, mix e legenda proprios.
@@ -1165,17 +1197,35 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
     copiados de volta pelo `recuperacao.py`; `montar_minimo` reusa o roteiro
     minimo salvo quando as falas batem, sem nova chamada de LLM.
     """
-    from .templates import animado
+    if template in ("ficha", "atlas"):
+        from .templates.ilustrado import renderizar_ilustrado
+        rend = renderizar_ilustrado(
+            pasta, roteiro, template=template, trilha=trilha, dry_run=dry_run,
+            custo_runware=custo_runware, contrato=ct)
+    else:
+        from .templates import animado
+        opcoes = {"roleta": True} if template == "roleta" else {}
+        rend = dict(animado.renderizar_animado(
+            pasta, roteiro, trilha=trilha, dry_run=dry_run,
+            custo_runware=custo_runware, contrato=ct, **opcoes) or {})
+    if not dry_run and (rend.get("so_props") or rend.get("mp4") != "short.mp4"
+                        or (rend.get("metricas") or {}).get("renderizado") is not True):
+        raise ValueError("a geração real exige o vídeo final renderizado")
+    return _registrar_kit(pasta, roteiro, rend, template=template, trilha=trilha,
+                          humor=humor, ct=ct, custo_runware=custo_runware)
 
-    rend = dict(animado.renderizar_animado(
-        pasta, roteiro, trilha=trilha, dry_run=dry_run,
-        custo_runware=custo_runware, contrato=ct) or {})
+
+def _registrar_kit(pasta, roteiro, rend, *, template, trilha, humor, ct, custo_runware):
+    """Vincula os bytes finais ao post, aos créditos e ao manifesto da composição."""
+    if (rend.get("template") != template
+            or rend.get("renderer") != templates_registro.RENDERERS_KIT[template]):
+        raise ValueError("o render não corresponde ao template escolhido")
     metricas = rend.get("metricas") or {}
     dur = float(metricas.get("duracao_s") or 0.0)
     post = escrever_post(pasta, roteiro.get("metadados") or {}, dur, trilha=trilha,
                          ct=ct, jev=roteiro.get("jev"))
     cred = musica.credito(trilha)
-    manifesto = {"perfil": ct.nome, "template": animado.TEMPLATE_NOME, "humor": humor,
+    manifesto = {"perfil": ct.nome, "template": template, "humor": humor,
                  "trilha": os.path.basename(trilha) if trilha else None,
                  "credito": cred if cred else None,
                  "roteiro_template": roteiro.get("roteiro_template"),
@@ -1205,18 +1255,20 @@ def _render_animado(pasta: str, roteiro: dict, *, trilha: str | None,
         _gravar_render(pasta, rend, manifesto, trilha, vincular_arquivo=False)
     return {"pasta": pasta,
             "mp4": os.path.join(pasta, "short.mp4") if rend.get("mp4") else None,
-            "srt": None, "post": post, "dur": dur,
+            "srt": (os.path.join(pasta, "legendas.srt")
+                    if os.path.isfile(os.path.join(pasta, "legendas.srt")) else None),
+            "post": post, "dur": dur,
             "cenas": len(roteiro.get("cenas") or []), "trilha": trilha}
 
 
-def _tem_midia_paga_t2(staging: str) -> bool:
-    """Marca de mídia paga do piloto T2 (TTS real ou imagens no cache real)."""
-    t2 = os.path.join(staging, "t2")
-    if os.path.isfile(os.path.join(t2, "audio", "tempos.json")):
-        return True
-    cache = os.path.join(t2, "img", "_cache_real")
-    for _, _, arquivos in os.walk(cache):
-        if arquivos:
+def _tem_midia_paga_kit(staging: str) -> bool:
+    """Marca de mídia do kit (TTS real ou imagens no cache real)."""
+    for nome in ("t2", "ficha", "atlas"):
+        kit = os.path.join(staging, nome)
+        if os.path.isfile(os.path.join(kit, "audio", "tempos.json")):
+            return True
+        cache = os.path.join(kit, "img", "_cache_real")
+        if any(arquivos for _, _, arquivos in os.walk(cache)):
             return True
     return False
 
@@ -1234,7 +1286,7 @@ def _estado_justifica_manter_staging(
         or estado.get("falas_candidatas")
         or estado.get("esgotada")
         or tentativas.get("t2")
-        or _tem_midia_paga_t2(staging)
+        or _tem_midia_paga_kit(staging)
         or houve_custo
     )
 
@@ -1303,15 +1355,15 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
         "versao": roteiro_template["versao"],
         "variantes": roteiro_template["variantes"],
     }
-    formato = (roteiros_registro.formato_para_prompt(roteiro_template_info)
+    formato = (roteiros_registro.formato_para_prompt(roteiro_template_info, template)
                if roteiro_template["template"] != roteiros_registro.PADRAO
                else None)
     roteiro_path = os.path.join(pasta, "roteiro.json")
     from . import recuperacao as rec
-    if template == "animado":
+    if template in ("animado", "roleta"):
         from .templates import animado
-
         animado.exigir_mascote(dry_run=dry_run)
+    if template != "dossie":
         if teto_usd is None:
             chave_teto = "DRAMAMUSE_T2_TETO_USD"
             try:
@@ -1329,7 +1381,7 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     # etapa `t2` contada no teto pelo `_render_animado_com_teto`; o roteiro
     # aprovado em `roteiro.json` e o cache em `<pasta>/t2` evitam repagar.
     retomando = os.path.isfile(roteiro_path) and (
-        os.path.isfile(rec.caminho(pasta)) or template == "animado")
+        os.path.isfile(rec.caminho(pasta)) or template != "dossie")
 
     narracao: dict = {}
 
@@ -1382,6 +1434,7 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
             if formato is not None:
                 problemas += abertura.problemas_abertura_piloto(dados)
                 problemas += problemas_duracao_formato(dados, formato)
+                problemas += problemas_composicao(dados, template)
             gancho = dados.get("gancho_tela")
             texto_gancho = (str(gancho.get("texto") or "").strip()
                             if isinstance(gancho, dict)
@@ -1577,13 +1630,13 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     # chamada paga, para que uma falha do piloto preserve `roteiro.json`,
     # `template.json` e a pasta `t2/` e a próxima rodada retome sem repagar.
     # A trilha já escolhida e validada acima vai junto (credito no manifesto/post).
-    if template == "animado":
+    if template != "dossie":
         falas_t2, insumos_t2 = _insumos_roteiro(roteiro, estilos, ct=ct, voz=voz,
                                                 dry_run=dry_run)
         rec.atualizar_insumos(pasta, falas_t2, insumos_t2)
         if trilha is not None and rec.trilha_registrada(pasta) is None:
             rec.registrar_trilha(pasta, trilha)
-        return _render_animado_com_teto(pasta, roteiro, trilha=trilha, humor=humor,
+        return _render_animado_com_teto(pasta, roteiro, template=template, trilha=trilha, humor=humor,
                                         ct=ct, dry_run=dry_run,
                                         custo_runware=custo_runware)
 

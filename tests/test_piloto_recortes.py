@@ -2452,3 +2452,19 @@ def test_respiro_longo_vira_um_geral_e_detalhe_final_de_1_a_2s(total):
     assert planos[-1]["fim"] == pytest.approx(detalhe["fim"])
     for anterior, seguinte in pairwise(planos):
         assert seguinte["ini"] == pytest.approx(anterior["fim"])
+
+
+def test_retomada_com_fallback_completo_nao_repete_espera_429(monkeypatch, tmp_path):
+    chamadas = []
+    monkeypatch.setattr(piloto, "_sintetizar_cena",
+                        _fake_por_provedor(chamadas, falhar_a_partir_de=1))
+    destino = tmp_path / "saida"
+    roteiro = _roteiro_tres()
+    piloto.preparar_narracao(roteiro, destino, False, TEMPLATE_GEMINI)
+    chamadas.clear()
+    n = piloto.preparar_narracao(roteiro, destino, False, TEMPLATE_GEMINI)
+    assert chamadas == []
+    assert n["provedor_tts"] == "edge" and n["fallback_tts"] == "gemini 429"
+    roteiro["cenas"][1]["fala"] = "Different words."
+    piloto.preparar_narracao(roteiro, destino, False, TEMPLATE_GEMINI)
+    assert chamadas[0][0] == "gemini"

@@ -25,6 +25,7 @@ from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat, UnidentifiedImageError
 
+from .templates.registro import RENDERERS_KIT
 from .abertura import checar_abertura
 from .legenda import termos_de_prompt
 from .contrato import (Checagem, Contrato, EstadoChecagem as EstadoChecagem,
@@ -528,10 +529,51 @@ def _checar_assets_remotion(pasta: str) -> Checagem:
     return Checagem("assets_remotion", not problemas, detalhe, esperado)
 
 
+_COMPOSICOES = {renderer: nome for nome, renderer in RENDERERS_KIT.items() if nome != "animado"}
+
+
+def _conferir_composicao(manifesto: dict, roteiro: dict, dur: float, eventos: list) -> Checagem:
+    nome = _COMPOSICOES[manifesto["renderer"]]
+    metricas = manifesto.get("metricas")
+    formato = roteiro.get("roteiro_template")
+    from .roteiros import registro
+
+    try:
+        esperado = registro.validar_escolha(formato, template_video=nome)
+    except ValueError as erro:
+        return Checagem("composicao", False, str(erro), "roteiro compatível com " + nome)
+
+    def letras(texto):
+        return "".join(c for c in texto.casefold() if c.isalnum())
+
+    falado = letras(" ".join(str(c.get("fala") or "") for c in roteiro.get("cenas") or []))
+    legendado = letras(" ".join(texto for _, _, texto in eventos))
+    ok = (manifesto.get("template") == nome and formato == esperado
+          and manifesto.get("roteiro_template") == formato and isinstance(metricas, dict)
+          and metricas.get("renderizado") is True and not manifesto.get("so_props")
+          and bool(manifesto.get("trilha")) and bool(eventos) and bool(falado)
+          and falado == legendado and 0 <= eventos[0][0] < 0.5
+          and dur - 2 <= eventos[-1][1] <= dur + 0.15)
+    if ok:
+        try:
+            ok = (abs(float(metricas["duracao_s"]) - dur) < 0.2
+                  and (int(metricas["cenas"]) in (7, 8) if nome == "atlas"
+                       else int(metricas["cenas"]) == 5 if nome == "ficha"
+                       else int(metricas["cenas"]) >= 2)
+                  and all(0 <= a < b <= dur + 0.15 for a, b, _ in eventos)
+                  and all(a[1] <= b[0] + 0.01 for a, b in zip(eventos, eventos[1:])))
+        except (TypeError, ValueError, KeyError, OverflowError):
+            ok = False
+    return Checagem("composicao", ok, nome if ok else f"{nome} incompleto ou divergente",
+                    "template, roteiro e duração coerentes, render final com trilha e legendas")
+
+
 def _checagens_do_render(contrato: Contrato, pasta: str, manifesto: dict,
                          *, medir_slideshow: bool = True) -> list[Checagem]:
     """Checagens exclusivas do renderer: tomadas no ffmpeg, TSX + M4 no Remotion."""
     renderer = manifesto.get("renderer")
+    if renderer in _COMPOSICOES:
+        return []  # O MP4 e o manifesto são conferidos juntos em _medir.
     if renderer == "remotion_t2":
         # T2 (`animado`): nao ha tomadas nem TSX/slideshow do M4 — esses
         # artefatos sao do T1 e ficam de fora de proposito. A midia geral
@@ -607,6 +649,23 @@ def _checar_tomadas(contrato: Contrato, pasta: str, manifesto: dict) -> list[Che
                      if c.nome not in ("tomadas", "imagens_distintas") else c
                      for c in checagens]
     return checagens
+
+
+def _checar_recortes_modelado(manifesto: dict) -> Checagem:
+    """O T2 modelado compartilha recortes entre cenas em vez de numerar PNGs por fala."""
+    dados = manifesto.get("metricas")
+    if not isinstance(dados, dict):
+        dados = {}
+    def contagem(chave):
+        valor = dados.get(chave)
+        return valor if type(valor) is int and valor >= 0 else 0
+
+    assets = contagem("assets")
+    imagens = sum(contagem(k) for k in ("imagens_geradas", "imagens_reusadas", "imagens_reutilizadas"))
+    ok = (manifesto.get("template") == "animado" and dados.get("renderizado") is True
+          and not manifesto.get("so_props") and imagens >= assets > 0)
+    return Checagem("imagens_cenas", ok, f"{imagens} imagens para {assets} recortes",
+                    "T2 final com todos os recortes declarados")
 
 
 def _checar_imagens_do_roteiro(pngs: list[str], roteiro: dict) -> Checagem:
@@ -1193,7 +1252,8 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         roteiro = json.load(f)
     manifesto = ler_manifesto(pasta)
     remotion = manifesto.get("renderer") == "remotion_m4"
-    t2 = manifesto.get("renderer") == "remotion_t2"
+    renderer = manifesto.get("renderer")
+    kit = renderer == "remotion_t2" or renderer in _COMPOSICOES
     if eh_modelado(roteiro):
         contrato = para_roteiro(roteiro)
     else:
@@ -1216,15 +1276,15 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         checagens.append(_checar_abertura(roteiro, exigir_gancho_tela=True))
     if contrato.tomadas and (roteiro.get("avulso") is True or eh_modelado(roteiro)):
         checagens.append(_checar_capa_frase_inteira(roteiro))
-    if contrato.tomadas and not t2:
+    if contrato.tomadas and not kit:
         pngs = sorted(glob.glob(os.path.join(pasta, "imagem-*.png")), key=_chave_numerada)
         n_durs = len(_duracoes_falas(pasta, manifesto))
         checagens.append(Checagem("arquivos", bool(cenas) and n_durs == len(cenas),
                                   f"{n_durs} duracoes de cena, {len(cenas)} cenas",
                                   "uma duracao de fala por cena",
                                   estado="NOT_MEASURED" if not n_durs else None))
-    elif t2:
-        # T2: o piloto guarda audio/imagens em `<pasta>/t2` e nao entrega os
+    elif kit:
+        # T2: o piloto guarda audio/imagens em `<pasta>/kit` e nao entrega os
         # `imagem-NN.png`/`fala-NN.mp3` que o T1 usa para medir o episodio.
         pngs = []
     else:
@@ -1235,10 +1295,13 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
                                   "um png e um mp3 por cena",
                                   estado="NOT_MEASURED" if not pngs and not mp3s else None))
     checagens.extend(_checagens_do_render(contrato, pasta, manifesto, medir_slideshow=False))
-    if not t2:
+    if not kit:
         checagens.append(_checar_imagens(pngs, manifesto))
-    if eh_modelado(roteiro) and not (remotion and _tem_plano_visual(pasta)):
-        checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))
+    if eh_modelado(roteiro):
+        if renderer == "remotion_t2":
+            checagens.append(_checar_recortes_modelado(manifesto))
+        elif not (remotion and _tem_plano_visual(pasta)):
+            checagens.append(_checar_imagens_do_roteiro(pngs, roteiro))
     dur = 0.0
     short_sha: str | None = None
     info = None
@@ -1249,7 +1312,7 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         try:
             info = _ffprobe(mp4)
         except subprocess.CalledProcessError:
-            if not remotion:
+            if not remotion and not kit:
                 raise
             checagens.append(Checagem("short.mp4", False, "ffprobe nao leu o MP4",
                                       "MP4 legivel"))
@@ -1268,18 +1331,18 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         rapido = _moov_antes_de_mdat(mp4)
         # T2: o piloto mixa a trilha do prologo, mas sem faixa no manifesto
         # (amostra/legado) nao ha trilha contratada para medir.
-        trilha = None if t2 and not manifesto.get("trilha") \
+        trilha = None if kit and not manifesto.get("trilha") \
             else _checar_trilha(mp4, dur, manifesto)
         total_tomadas = sum(float(t.get("duracao_s") or 0)
                             for t in manifesto.get("tomadas") or []) \
-            if contrato.tomadas and not remotion and not t2 else 0.0
+            if contrato.tomadas and not remotion and not kit else 0.0
         # cartela final da capa (capa.cartela_final): video mais longo, sem fala nem tomada
         cartela = float(manifesto.get("cartela_final_s") or 0) if manifesto else 0.0
-        total_tomadas += cartela if contrato.tomadas and not remotion and not t2 else 0.0
+        total_tomadas += cartela if contrato.tomadas and not remotion and not kit else 0.0
         # T2 exige `legendas.srt` (o adaptador exporta as marcas do piloto):
         # sem o arquivo/sem eventos o episodio reprova, com ele a legenda
         # queimada e medida nos quadros como no T1.
-        if t2:
+        if kit:
             checagens.append(Checagem(
                 "legendas_srt", bool(eventos),
                 f"{len(eventos)} eventos em legendas.srt" if eventos
@@ -1287,9 +1350,9 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
                 "legendas.srt com eventos"))
         # O fecho da cartela final nao tem legenda: amostra so o trecho falado.
         fim_fala = dur - cartela if 0 < cartela < dur else None
-        legendas = ([] if t2 and not eventos
-                    else [_checar_legendas(mp4, eventos, remotion=remotion or t2,
-                                           t2=t2, fim_fala=fim_fala)])
+        legendas = ([] if kit and not eventos
+                    else [_checar_legendas(mp4, eventos, remotion=remotion or kit,
+                                           t2=renderer in ("remotion_t2", "remotion_t5"), fim_fala=fim_fala)])
         checagens += [
             Checagem("resolucao", (v.get("width"), v.get("height")) == (contrato.largura, contrato.altura),
                      f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),
@@ -1303,20 +1366,20 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
             *([Checagem("tomadas_duracao_total", abs(total_tomadas - dur) <= 0.15,
                         f"{total_tomadas:.2f}s tomadas, {dur:.2f}s video",
                         "diferenca ate 0.15s")]
-              if contrato.tomadas and not remotion and not t2 else []),
+              if contrato.tomadas and not remotion and not kit else []),
             faixa("loudness", _lufs(mp4), contrato.lufs, " LUFS"),
             *legendas,
-            *([] if t2 else [_checar_ass(pasta),
+            *([] if kit else [_checar_ass(pasta),
                               _checar_titulo_fora_do_frame0(pasta, mp4, fps, dur, roteiro)]),
             _checar_capa_no_post(pasta, short_sha),
             *([] if trilha is None else [trilha]),
             _checar_credito(pasta, manifesto, bool(trilha and trilha.ok)),
-            *([] if t2 else [_checar_fim_legenda(
+            *([] if kit else [_checar_fim_legenda(
                 pasta, roteiro, contrato, dur, cartela, eventos)]),
         ]
-        if contrato.tomadas and not t2:
+        if contrato.tomadas and not kit:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
-        elif t2:
+        elif kit:
             checagens.append(_checar_brilho_frame0(mp4))
         if remotion:
             duracao_s_hint = dur if math.isfinite(dur) and dur > 0 else None
@@ -1339,16 +1402,22 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
             checagens.append(_checar_primeira_fala(pasta, manifesto))
     gancho = roteiro.get("gancho_tela")
     texto_gancho = str((gancho.get("texto") if isinstance(gancho, dict) else gancho) or "").strip()
-    if t2 and texto_gancho:
+    if renderer in _COMPOSICOES and texto_gancho:
+        checagens.append(Checagem(
+            "gancho_tela", False, "composição sem arquivo ASS",
+            "gancho fora das legendas", estado="NOT_MEASURED", obrigatoria=False))
+    elif kit and texto_gancho:
         # O T2 nao gera legendas.ass nem desenha cartela de gancho no MP4: a
         # checagem de evento "Gancho" no ASS e do T1 e nao tem o que medir aqui.
         # Sem texto de gancho, nenhuma checagem entra (igual ao T1 sem gancho).
         checagens.append(Checagem(
             "gancho_tela", True,
-            "T2 não gera legendas.ass nem cartela de gancho",
+            "T2 sem legendas.ass ou cartela de gancho",
             "sem evento Gancho com '...' no legendas.ass"))
     elif texto_gancho:
         checagens.append(_checar_gancho(pasta, texto_gancho))
+    if renderer in _COMPOSICOES:
+        checagens.append(_conferir_composicao(manifesto, roteiro, dur, eventos))
     modo = _checar_modo(pasta, roteiro, contrato)
     if modo is not None:
         checagens.append(modo)
@@ -1357,7 +1426,7 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         checagens.append(recibo)
     from . import audiovisual
     politica_av = audiovisual.politica(
-        manifesto, bool(contrato.tomadas) and not remotion and not t2)
+        manifesto, bool(contrato.tomadas) and not remotion and not kit)
     checks_av, detalhes_av = audiovisual.medir(pasta, roteiro, manifesto, eventos, politica_av)
     checagens.extend(checks_av)
     ok = all(c.ok for c in checagens)

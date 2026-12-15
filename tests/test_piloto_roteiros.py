@@ -127,7 +127,8 @@ def test_r5_atlas_tem_pais_sinal_e_ordem():
     assert roteiro["pais"] and roteiro["sinal"]
     assert roteiro["ordem"] == roteiro["ordem"].upper()
     abertura = roteiro["falas"][0]["texto"]
-    assert abertura.startswith(f"In {roteiro['pais']}")
+    assert f"In {roteiro['pais']}" in abertura
+    assert abertura.startswith("The dust whistles your name.")
     assert roteiro["ordem"] in abertura
 
 
@@ -417,7 +418,7 @@ def test_exemplo_cabe_tambem_na_previa_offline(arquivo):
 def test_segunda_cena_com_frase_longa_falha():
     roteiro = _exemplo("r5_atlas.json")
     roteiro["falas"][1]["texto"] = roteiro["falas"][1]["texto"].replace(
-        "ground. Beneath", "ground and beneath")
+        "road. Under", "road and under")
     with pytest.raises(ValueError, match="cena 2: 1a frase"):
         piloto.validar_roteiro(roteiro)
 
@@ -483,7 +484,7 @@ def test_atlas_com_artigo_depois_da_ameaca():
     r = _exemplo("r5_atlas.json")
     r["pais"] = "the Philippines"
     r["falas"][0]["texto"] = r["falas"][0]["texto"].replace(
-        "In Brazil, the dust whistles your name.", "The dust whistles your name in the Philippines.")
+        "In Brazil,", "In the Philippines,")
     piloto.validar_roteiro(r)
 
 

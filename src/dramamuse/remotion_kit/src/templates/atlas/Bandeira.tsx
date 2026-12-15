@@ -33,6 +33,19 @@ export const Bandeira: React.FC<Props> = ({ pais, bandeira, largura, altura }) =
           fill={cor}
         />
       ))}
+      {/^(brazil|brasil)$/i.test(pais.trim()) && (
+        <g>
+          <rect width={largura} height={altura} fill="#009739" />
+          <path d={`M${largura * 0.08} ${altura / 2} L${largura / 2} ${altura * 0.08} L${largura * 0.92} ${altura / 2} L${largura / 2} ${altura * 0.92}Z`} fill="#ffdf00" />
+          <g transform={`translate(${largura / 2} ${altura / 2}) scale(${altura / 100})`}>
+            <circle r="25" fill="#002776" />
+            <path d="M-24 -7 Q0 -7 21 13" stroke="white" strokeWidth="3.5" fill="none" />
+            {[[6,-12],[-17,1],[-9,8],[1,14],[3,5],[-3,6],[12,12]].map(([x,y]) => (
+              <circle key={x} cx={x} cy={y} r="1.25" fill="white" />
+            ))}
+          </g>
+        </g>
+      )}
       {/^(the )?philippines$/i.test(pais.trim()) && (
         <g transform={`scale(${altura / 100})`} fill="#fcd116">
           <path d="M0 0 L86.6 50 L0 100Z" fill="white" />

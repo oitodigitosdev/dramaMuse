@@ -8,15 +8,16 @@
     "videos_compativeis": ["dossie", "animado"],
     "batidas": ["historia do viral coletado, so nomes trocados"],
     "variantes": {},
+    "variantes_obrigatorias": {},
     "metrica_extra": null
   },
   {
     "id": "sobreviva",
     "nome": "R1 Você Sobreviveria?",
-    "status": "piloto",
+    "status": "ativo",
     "versao": 1,
     "duracao_s": [55, 75],
-    "videos_compativeis": ["dossie", "ficha", "atlas"],
+    "videos_compativeis": ["dossie", "ficha", "atlas", "roleta"],
     "batidas": [
       "gancho 0-3s com a criatura na tela: would_you = Would you survive this? One of the monsters has escaped: the X of [lugar] / atlas = In [pais], if you hear [sinal]...",
       "aparencia em 2-3 tracos concretos e onde vive",
@@ -28,12 +29,17 @@
       "gancho": ["would_you", "atlas"],
       "fecho": ["pergunta", "ordem"]
     },
+    "variantes_obrigatorias": {
+      "atlas": {"gancho": "atlas", "fecho": "ordem"},
+      "ficha": {"gancho": "would_you", "fecho": "pergunta"},
+      "roleta": {"gancho": "would_you", "fecho": "pergunta"}
+    },
     "metrica_extra": "comentarios"
   },
   {
     "id": "top5",
     "nome": "R2 Top 5 Lendas",
-    "status": "piloto",
+    "status": "ativo",
     "versao": 1,
     "duracao_s": [90, 100],
     "videos_compativeis": ["dossie", "animado"],
@@ -46,12 +52,13 @@
     "variantes": {
       "gancho": ["afirmacao", "pergunta"]
     },
+    "variantes_obrigatorias": {},
     "metrica_extra": "comentarios"
   },
   {
     "id": "duelo",
     "nome": "R3 Duelo de Lendas",
-    "status": "piloto",
+    "status": "ativo",
     "versao": 1,
     "duracao_s": [85, 100],
     "videos_compativeis": ["dossie", "animado"],
@@ -64,12 +71,13 @@
       "fecho: Who do you think wins?"
     ],
     "variantes": {},
+    "variantes_obrigatorias": {},
     "metrica_extra": "comentarios"
   },
   {
     "id": "pesadelo",
     "nome": "R4 Pesadelo Vivido",
-    "status": "piloto",
+    "status": "ativo",
     "versao": 1,
     "duracao_s": [130, 190],
     "videos_compativeis": ["animado"],
@@ -85,6 +93,7 @@
       "pessoa": ["primeira", "segunda"],
       "ritmo": ["atmosferico", "rapido"]
     },
+    "variantes_obrigatorias": {},
     "metrica_extra": "shares"
   }
 ]

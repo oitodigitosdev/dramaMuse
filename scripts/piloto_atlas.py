@@ -45,7 +45,7 @@ LARGURA = 1080
 ALTURA = 1920
 PALAVRAS_POR_MINUTO_DRY = 155
 PAUSA_CENAS_S = 0.35
-RITMO_PILOTO = -15
+RITMO_PILOTO = -23
 SR = 44100
 BITRATE_FALA = "128k"
 # Short de 60-90 s: 155 palavras/min bota 150-220 palavras em ~58-85 s.
@@ -385,13 +385,14 @@ def _placeholder_silhueta(silhueta: dict, destino: Path) -> None:
     img.save(destino, "PNG")
 
 
-def _gerar_silhueta_real(sid: str, prompt: str, destino: Path, raws: Path) -> None:
+def _gerar_silhueta_real(sid: str, prompt: str, destino: Path, raws: Path, *, custo=None) -> None:
     """Silhueta preta em fundo branco + recorte (mesma funcao do piloto do T2)."""
     from dramamuse import remotion_m4
 
+    opcoes = {"custo": custo, "permitir_minimax": False} if custo is not None else {}
     raw = raws / f"{destino.stem}.png"
     try:
-        if not remotion_m4._tentar_gerar_imagem(prompt, raw, "1:1"):
+        if not remotion_m4._tentar_gerar_imagem(prompt, raw, "1:1", **opcoes):
             raise RuntimeError(f"provedor de imagem recusou a silhueta {sid!r}")
         if not remotion_m4.borda_clara(raw):
             raise ValueError(f"silhueta {sid!r} sem borda clara para recorte")
@@ -400,7 +401,7 @@ def _gerar_silhueta_real(sid: str, prompt: str, destino: Path, raws: Path) -> No
         raw.unlink(missing_ok=True)
 
 
-def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool) -> list[dict]:
+def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool, *, custo=None) -> list[dict]:
     """PNGs das silhuetas + o layout (x/altura) que vai nas props."""
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
@@ -418,7 +419,7 @@ def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool) -> list[dict]:
             if dry_run:
                 _placeholder_silhueta(silhueta, temporario)
             else:
-                _gerar_silhueta_real(sid, prompt, temporario, raws)
+                _gerar_silhueta_real(sid, prompt, temporario, raws, **({"custo": custo} if custo is not None else {}))
             temporario.replace(caminho)
         shutil.copyfile(caminho, pasta / f"{sid}.png")
         props.append({

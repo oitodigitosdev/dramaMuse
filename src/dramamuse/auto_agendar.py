@@ -38,9 +38,7 @@ Regras que este modulo garante:
   (padrao `08:30,21:00`);
 - **espera pelo dono**: episodio aprovado no `--verificar` pode ficar segurado
   antes de qualquer Cloudinary/Buffer. O render ffmpeg (slideshow) e qualquer
-  renderer desconhecido (`manifesto.json` sem `renderer` ou fora de
-  `remotion_m4`/`remotion_t2`) sempre esperam. Os dois renderers remotion — o
-  `remotion_m4` (T1 dossie) e o `remotion_t2` (T2 animado) — esperam enquanto o
+  renderer desconhecido sempre esperam. As cinco composições esperam enquanto o
   Marcos nao liberou `DRAMAMUSE_LIBERACOES_MIN` episodios daquele renderer
   seguidos (padrao 3; 0 desliga so esta regra). Cada renderer tem contador
   proprio em `<out>/liberacoes.json`: `seguidas` no topo e o do `remotion_m4` e
@@ -83,7 +81,8 @@ LIGADOS = ("1", "true", "sim", "yes", "on")
 MARCA_HISTORICO = ("publicacao.json", "publicacao-tentativa.json")
 RENDERER_REMOTION = "remotion_m4"
 RENDERER_REMOTION_T2 = "remotion_t2"
-RENDERERS_REMOTION = (RENDERER_REMOTION, RENDERER_REMOTION_T2)
+RENDERERS_REMOTION = (RENDERER_REMOTION, RENDERER_REMOTION_T2,
+                      "remotion_t3", "remotion_t4", "remotion_t5")
 ARQUIVO_ESPERA = "espera_marcos.json"
 ARQUIVO_RECUSA = "recusado_marcos.json"
 ARQUIVO_LIBERACOES = "liberacoes.json"
@@ -147,7 +146,7 @@ def ler_liberacoes(out: str | None = None) -> dict:
 
     `seguidas` no topo e o contador do `remotion_m4` (formato que ja existe em
     producao); `por_renderer` guarda os contadores dos demais renderers remotion
-    (hoje `remotion_t2`). `por_renderer` ausente ou malformado vira `{}`.
+    (T2 a T5). `por_renderer` ausente ou malformado vira `{}`.
     """
     dado = _ler_json(str(_caminho_liberacoes(out or pasta_out())))
     try:
@@ -719,7 +718,7 @@ def recusar(pasta: str, *, motivo: str = "", agora: datetime | None = None,
             "renderer": renderer})
         _remover(Path(pasta) / ARQUIVO_ESPERA)
         dados = ler_liberacoes(out)
-        if renderer == RENDERER_REMOTION_T2:
+        if renderer in RENDERERS_REMOTION and renderer != RENDERER_REMOTION:
             _definir_seguidas(dados, renderer, 0)
         else:
             dados["seguidas"] = 0

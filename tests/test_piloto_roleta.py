@@ -173,3 +173,49 @@ def test_roleta_recusa_pergunta_diferente_da_fala():
     dados["roleta"]["pergunta"] = "Where are you?"
     with pytest.raises(ValueError, match="primeira fala"):
         piloto._validar_roleta(dados)
+
+
+def test_abertura_da_roleta_nunca_passa_de_3s():
+    bloco = {"pergunta": "Who is it tonight here with us now?", "asset": "owl"}
+    palavras = [{"t": t, "fim": i * 0.5}
+                for i, t in enumerate("Who is it tonight here with us now".split(), 1)]
+    props = piloto._props_roleta(bloco, {"palavras": palavras}, 10)
+    assert props["fim"] <= piloto.ROLETA_ABERTURA_MAX_S
+    assert props["revelar_em"] <= props["fim"] - 1.0
+
+
+def _roteiro_adaptador() -> dict:
+    return {
+        "titulo": "Who is it tonight?",
+        "cenas": [
+            {"fala": "Who is it tonight?"},
+            {"fala": "You hear something breathing behind the fence."},
+        ],
+    }
+
+
+def test_adaptador_monta_roleta_da_criatura_real_sem_trocar_falas():
+    from dramamuse.templates import animado
+
+    roteiro = _roteiro_adaptador()
+    minimo = animado.montar_minimo(roteiro, dry_run=True, roleta=True)
+
+    assert minimo["roleta"]["pergunta"] == roteiro["cenas"][0]["fala"]
+    monstro = next(a for a in minimo["assets"] if a["papel"] == "monstro")
+    escolhida = next(c for c in minimo["roleta"]["criaturas"]
+                     if c["id"] == minimo["roleta"]["escolhida"])
+    # A escolha é explícita e é o próprio monstro aprovado, sem reescrever nada.
+    assert escolhida["sujeito"] == monstro["sujeito"]
+    assert len(minimo["roleta"]["criaturas"]) >= piloto.ROLETA_MIN_CRIATURAS
+    assert [c["fala"] for c in minimo["cenas"]] == [
+        c["fala"] for c in roteiro["cenas"]]
+    # A roda não impõe as criaturas do exemplo do piloto.
+    nomes = {c["nome"] for c in minimo["roleta"]["criaturas"]}
+    assert "La Lechuza" not in nomes and "El Silbón" not in nomes
+
+
+def test_adaptador_sem_roleta_nao_inventa_bloco():
+    from dramamuse.templates import animado
+
+    minimo = animado.montar_minimo(_roteiro_adaptador(), dry_run=True)
+    assert "roleta" not in minimo

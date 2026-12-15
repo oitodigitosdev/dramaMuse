@@ -54,9 +54,20 @@ def com_piloto_ficticio(monkeypatch):
 
 
 def test_registro_ordem_e_ativos():
-    assert [t.id for t in registro.REGISTRO] == ["dossie", "animado"]
-    assert registro.ativos() == ["dossie", "animado"]
+    assert [t.id for t in registro.REGISTRO] == [
+        "dossie", "animado", "ficha", "atlas", "roleta"]
+    assert registro.ativos() == ["dossie", "animado", "ficha", "atlas", "roleta"]
     assert registro.obter("animado").status == "ativo"
+    assert registro.obter("ficha").status == "ativo"
+    assert registro.obter("atlas").status == "ativo"
+    assert registro.obter("roleta").status == "ativo"
+
+
+def test_t3_t4_t5_tem_roteiro_ativo_compativel():
+    """Os formatos novos so entram na rotacao com um roteiro ativo compativel."""
+    ativos = set(roteiros_registro.ativos())
+    for video in ("ficha", "atlas", "roleta"):
+        assert ativos & set(roteiros_registro.compativeis(video)), video
 
 
 def test_padrao_e_dossie(tmp_path, monkeypatch):
@@ -96,7 +107,7 @@ def test_template_fixo_piloto_aceito_com_flag(
     pasta = tmp_path / "out" / "ep"
     assert registro.escolher(str(tmp_path / "out"), str(pasta)) == "amostra"
     assert _gravado(pasta) == {"template": "amostra", "origem": "fixo"}
-    assert registro.ativos() == ["dossie", "animado"]
+    assert registro.ativos() == ["dossie", "animado", "ficha", "atlas", "roleta"]
     assert registro.obter("amostra").status == "piloto"
 
 
@@ -135,7 +146,7 @@ def test_rotacao_real_escolhe_o_de_menos_escolhas_nos_dois_sentidos(
     """`animado` ativo na rotação real: vence quem tem menos escolhas recentes."""
     _limpar_env(monkeypatch)
     monkeypatch.setenv("DRAMAMUSE_TEMPLATES_ROTACAO", "dossie,animado")
-    assert registro.ativos() == ["dossie", "animado"]
+    assert registro.ativos() == ["dossie", "animado", "ficha", "atlas", "roleta"]
 
     out_dir = tmp_path / "out"
     _episodio(out_dir, "avulso-2026-12-01-manha", template="dossie")

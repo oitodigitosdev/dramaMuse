@@ -250,6 +250,7 @@ def caracteristicas_do_episodio(episodio: str, pasta_out: Path) -> dict[str, Any
             if escolha_roteiro.get("origem") == "rotacao" else None
         ),
         "roteiro_variantes": variantes_roteiro,
+        "origem_roteiro": _texto(escolha_roteiro.get("origem")),
         "trilha": _texto(dados.get("trilha")),
     }
 
@@ -778,6 +779,38 @@ def _secao_por_template(linhas: list[str], analise: dict[str, Any]) -> None:
         linhas.append("")
 
 
+def _secao_combinacoes(linhas: list[str], analise: dict[str, Any]) -> None:
+    """Inclui também os vídeos com um único roteiro compatível, sem atribuir efeito causal."""
+    pares = []
+    for ep in analise.get("episodios", []):
+        carac = _dict(ep.get("caracteristicas"))
+        video = _texto(carac.get("template_rotacao"))
+        roteiro = _texto(carac.get("roteiro"))
+        if not video or not roteiro or carac.get("origem_roteiro") not in ("rotacao", "rotacao_unica"):
+            continue
+        variantes = _dict(carac.get("roteiro_variantes"))
+        if (roteiro == "sobreviva" and variantes.get("gancho") == "atlas"
+                and variantes.get("fecho") == "ordem"):
+            roteiro = "R5 Atlas"
+        pares.append({**ep, "caracteristicas": {"par": f"{video} / {roteiro}"}})
+    grupos = medianas_por_grupo(pares, ("par",))
+    if not grupos:
+        return
+    linhas.extend([
+        "## Vídeo e roteiro na rotação", "",
+        "Medianas por combinação. Quando só um roteiro cabe no vídeo, os dados não separam os dois efeitos.",
+        "", "| rede | vídeo / roteiro | posts | views | tempo assistido | retenção |",
+        "|---|---|---|---|---|---|",
+    ])
+    for rede, categorias in sorted(grupos.items()):
+        for par, dados in sorted(categorias["par"].items()):
+            linhas.append(
+                f"| {_celula(rede)} | {_celula(par)} | {dados['n']} | "
+                f"{_fmt_numero(dados['mediana_views'])} | {_fmt_segundos(dados['mediana_watch'])} | "
+                f"{_fmt_pct(dados['mediana_retencao'])} |")
+    linhas.append("")
+
+
 def _secao_por_roteiro(linhas: list[str], analise: dict[str, Any]) -> None:
     """Compara os roteiros da rotacao contra o espelho de base, rede a rede."""
     por_rede = analise.get("por_roteiro") or {}
@@ -915,6 +948,7 @@ def montar_md(analise: dict[str, Any]) -> str:
 
     _secao_por_template(linhas, analise)
     _secao_por_roteiro(linhas, analise)
+    _secao_combinacoes(linhas, analise)
 
     exp = analise.get("experimento")
     if isinstance(exp, dict):

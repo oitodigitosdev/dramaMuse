@@ -411,7 +411,8 @@ def _cenas(roteiro: dict) -> list[dict]:
                     "enquadramento": ("medium shot", "close-up")[i], "personagens": ""}
                    for i, descricao in enumerate(par)]
         cenas.append({"fala": fala, "beat": beat, "imagens": imagens,
-                      "estilo_voz": "measured suspense"})
+                      "estilo_voz": ("suspense" if roteiro["formato"] == "r2" and numero == 5
+                                     else "measured suspense")})
     return cenas
 
 

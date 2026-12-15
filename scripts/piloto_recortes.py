@@ -353,6 +353,8 @@ INSERCOES_VALIDAS = ("ficha", "bilhete")
 ROLETA_ARQUIVO = "roleta.json"
 ROLETA_COR_PADRAO = "#e8b64c"
 ROLETA_REVELACAO_S = 2.2      # cartão da criatura depois do sorteio
+# A abertura do T5 (sorteio + cartão) nunca passa disto: o relato começa logo.
+ROLETA_ABERTURA_MAX_S = 3.0
 ROLETA_MIN_CRIATURAS = 2
 # Poses de asset de recorte: `papel` personagem/animal pode declarar `poses`.
 POSES_ASSET = ("parada", "acao", "reage")
@@ -1547,7 +1549,13 @@ def _props_roleta(bloco: dict, narracao: dict, duracao_s: float) -> dict:
     _exigir(len(palavras) >= quantidade, "faltam marcas para a pergunta da roleta")
     revelar_em = round(float(palavras[quantidade - 1]["fim"]), 3)
     _exigir(0 < revelar_em < duracao_s, "pergunta fora da duração da roleta")
-    fim = min(duracao_s, round(revelar_em + ROLETA_REVELACAO_S, 3))
+    # A abertura não pode passar de 3 s: o relato começa em seguida. Se a
+    # pergunta falada for longa, a revelação entra mais cedo que o ideal, mas
+    # a abertura continua curta.
+    fim = min(duracao_s, round(revelar_em + ROLETA_REVELACAO_S, 3),
+              ROLETA_ABERTURA_MAX_S)
+    if revelar_em > fim - 1.0:
+        revelar_em = round(max(0.05, fim - 1.0), 3)
     return {
         **bloco,
         "ini": 0.0,
@@ -2744,9 +2752,26 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
         }
 
     fallback_tts: str | None = None
+    def fallback_em_cache() -> bool:
+        meta = cache.get("_meta")
+        if not isinstance(meta, dict) or not meta.get("fallback_tts") or meta.get("provedor_tts") != "edge":
+            return False
+        edge = _template_para_provedor(template, "edge")
+        for i, cena in enumerate(roteiro["cenas"], 1):
+            chave = _assinatura_da_fala(cena["fala"], edge, voz, dry_run=False)
+            item = cache.get(chave)
+            if (not isinstance(item, dict) or not item.get("palavras")
+                    or not (pasta / f"fala-{i:02d}-{chave}.mp3").is_file()):
+                return False
+        return True
+
     if dry_run:
         provedor_efetivo = "dry"
         estado = _rodar("dry")
+    elif provedor == "gemini" and fallback_em_cache():
+        provedor_efetivo = "edge"
+        fallback_tts = cache["_meta"]["fallback_tts"]
+        estado = _rodar("edge")
     elif provedor == "gemini":
         novos_gemini: list[Path] = []
         try:
@@ -5984,6 +6009,9 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     validar_roteiro(roteiro)
     if not dry_run:
         _carregar_ambiente()
+        if os.getenv("DRAMAMUSE_TTS_PROVEDOR", "").strip():
+            from dramamuse import tts
+            template = _template_para_provedor(template, tts.provedor_tts_en())
 
     mascote_dir = PASTA_MASCOTE_PADRAO if mascote_dir is None else mascote_dir
     sfx_dir = PASTA_SFX_PADRAO if sfx_dir is None else sfx_dir

@@ -861,3 +861,22 @@ def test_tabela_variantes_por_roteiro():
     assert "| sobreviva | gancho | would_you | 2 | 20% |" in md
     assert "| sobreviva | gancho | atlas | 1 | 20% |" in md
     assert "Só vale depois que um roteiro vencer." in md
+
+
+def test_par_atlas_na_rotacao_unica_nao_entra_no_experimento(tmp_path):
+    pasta = tmp_path / "ep"
+    pasta.mkdir()
+    _gravar(pasta / "roteiro.json", _roteiro())
+    _gravar(pasta / "manifesto.json", _manifesto())
+    _gravar(pasta / "template.json", {"template": "atlas", "origem": "rotacao"})
+    _gravar(pasta / "roteiro_template.json", {
+        "template": "sobreviva", "origem": "rotacao_unica",
+        "variantes": {"gancho": "atlas", "fecho": "ordem"},
+    })
+    ep = _ep_roteiro("ep", "sobreviva", watch=35.0, retencao=0.55)
+    ep["caracteristicas"] = MODULO.caracteristicas_do_episodio("ep", tmp_path)
+    assert MODULO.medianas_por_roteiro([ep]) == {}
+    fixo = {**ep, "caracteristicas": {**ep["caracteristicas"], "origem_roteiro": "fixo"}}
+    md = _md_por_roteiro([ep, fixo])
+    assert "| tiktok | atlas / R5 Atlas | 1 |" in md
+    assert "atlas / R5 Atlas" not in _md_por_roteiro([fixo])

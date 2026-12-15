@@ -2,8 +2,8 @@
   "formato": "r1",
   "template": "sobreviva",
   "titulo": "The Fire Snake of the Cane Fields",
-  "comentario_fixado": "Why was the third ring around the bed?",
-  "descricao": "A blue fire snake hunts by warmth in the cane fields, and the old rule still keeps the farmers alive.",
+  "comentario_fixado": "Which footprint gave you away?",
+  "descricao": "A cane cutter tries to outrun a snake that follows the heat of each footprint.",
   "criatura": "the Fire Snake",
   "local": "the cane fields",
   "variantes": {
@@ -13,50 +13,50 @@
   "falas": [
     {
       "beat": "gancho",
-      "texto": "Fire tightens around your boots. Would you survive this? One of the monsters has escaped. It's the Fire Snake of the cane fields. You blow out your lantern. The flame on the ground turns toward your mouth."
+      "texto": "Fire coils around your boots. Would you survive this? One of the monsters has escaped. It's the Fire Snake of the cane fields. You blow out your lantern. The flame stays lit in the grass."
     },
     {
       "beat": "aparencia",
-      "texto": "The Fire Snake blocks the road. From a distance it looks like a length of rope someone dropped across the blackened cane.\nUp close you can see two pits where its eyes should be. Both point at the warm glass in your hand."
+      "texto": "Two pits open in its head. You raise the lantern and both turn toward the glass.\nYou lower it. The snake follows. The cane behind it is black, but the dry straw under its belly hasn't burned."
     },
     {
       "beat": "caca",
-      "texto": "It hunts by warmth. You set the lantern down. The coil around your boots loosens, just enough to pull one foot free. Then you hear a crackle behind your other heel. The air tastes of burnt sugar."
+      "texto": "It hunts by heat. You set the lantern down. The coil loosens. You slip one foot out of your boot and press it into the dirt. A blue footprint glows behind you. Then you hear a crackle."
     },
     {
       "beat": "regra",
-      "texto": "If you hear that crackle, leave the lantern where it is. Never pick it up again. Back away while the glass is warm. You've got until the last of the heat leaves the glass."
+      "texto": "If you hear that crackle, leave both boots behind. Never step off the cold stones. The snake will wait for the leather to cool before it looks for your tracks."
     },
     {
       "beat": "fecho",
-      "texto": "At sunrise the glass is cold. Two black rings circle the lantern. A third circles your bed. Would you have survived?"
+      "texto": "At the gate, one stone is missing. You jump the gap. Behind you the blue footprints stop. Then your own boot prints walk past you. You left both boots behind. Would you have survived?"
     }
   ],
-  "gancho_tela": "The fire follows your breath",
+  "gancho_tela": "The fire follows your footprints",
   "planos": [
     [
       "The Fire Snake coiled around a farmhand's boots, a single red ember inches from the laces, burnt cane bending behind him",
-      "Reflected fire curling toward a breath on lantern glass"
+      "An adult worker blowing out a lantern while the grass still glows"
     ],
     [
       "The eyeless snake draped across charred stalks",
       "Two cold pits turning toward a glowing ember"
     ],
     [
-      "Cane bending unbroken around the passing coil",
-      "Ash following a farmer's warm hand"
+      "The snake dips as the lantern is lowered",
+      "Unburnt dry straw under a glowing coil"
     ],
     [
-      "A smoldering stalk beside the farmer's ear",
-      "Smoke curling from sugar on his fingers"
+      "One bare foot sliding out of a work boot",
+      "A single hot footprint shining in cold dirt"
     ],
     [
-      "The farmer backing away from a dark lantern on the dirt",
-      "A luminous coil sliding past his mud-caked boots"
+      "An adult farm worker backing over a path of cold stones",
+      "Empty boots encircled by a flame"
     ],
     [
-      "A ring of black ash among cut stalks",
-      "A third ring of black ash encircling a bed at dawn"
+      "An adult leaping a missing stone at a farm gate",
+      "Empty work boots walking past an adult farmer at the gate"
     ]
   ]
 }

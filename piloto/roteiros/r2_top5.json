@@ -1,16 +1,16 @@
 {
   "formato": "r2",
   "template": "top5",
-  "titulo": "Five Brazilian Legends That Keep You Indoors",
-  "comentario_fixado": "Which track would you trust, the one coming or the one going?",
-  "descricao": "Five Brazilian legends in rising order of fear, each with the old rule that still works.",
+  "titulo": "The Fifth Warning Was in My Handwriting",
+  "comentario_fixado": "Which warning would you have ignored?",
+  "descricao": "Five Brazilian legends, five warnings and a pair of empty boots that found their own way home.",
   "variantes": {
     "gancho": "afirmacao"
   },
   "falas": [
     {
       "beat": "gancho",
-      "texto": "Fresh footprints appear beside your boots. The toes point away, but each new print lands closer. Five Brazilian legends give you five chances to get home. You can smell the last one from across a river."
+      "texto": "My brother's empty boots walked out of the forest. He'd been missing five nights. Inside one boot, five warnings about Brazilian legends. The first four were in his handwriting. The fifth was in mine. I knew the crooked way I crossed my t. I had never written it."
     },
     {
       "beat": "card",
@@ -22,7 +22,7 @@
         "protecao": "leave a pouch of tobacco at the trailhead",
         "medo": 1
       },
-      "texto": "Curupira leaves those tracks. He walks the Amazon rainforest on feet turned backward. His tracks lead hunters deeper, never home. If a second set begins to circle yours, leave a pouch of tobacco at the trailhead and wait for the whistling to fade."
+      "texto": "Curupira was first. In the Amazon rainforest he walks with his feet turned backward. His tracks lead hunters deeper, never home. Leave a pouch of tobacco at the trailhead. I did. The prints stopped at the river."
     },
     {
       "beat": "card",
@@ -34,7 +34,7 @@
         "protecao": "plug your ears with wax",
         "medo": 2
       },
-      "texto": "Iara combs green hair on a rock in the Amazon at dusk. Her song makes a man forget his family and wade into water that looks shallow. Plug your ears with wax, and never answer when she calls your name."
+      "texto": "Iara was singing my brother's song. I saw green hair trailing across the Amazon. Her song makes a man forget his family. Plug your ears with wax, he wrote. I barely remembered his name."
     },
     {
       "beat": "card",
@@ -46,7 +46,7 @@
         "protecao": "kill your lantern and stand still",
         "medo": 3
       },
-      "texto": "Boitatá guards the cane fields of the Northeast once they have burned. It is a snake of blue fire with no eyes, and it follows any warm body through the rows. Kill your lantern and stand still until the crackle passes and the row goes dark."
+      "texto": "Blue sparks melted the wax. Boitatá, the snake of blue fire from the cane fields of the Northeast. It follows any warm body. Kill your lantern and stand still. I felt it slide around my boots."
     },
     {
       "beat": "card",
@@ -58,7 +58,7 @@
         "protecao": "kneel behind a stone wall",
         "medo": 4
       },
-      "texto": "On the roads of the interior, the Mula Sem Cabeça gallops with fire where her head should be. She was once a woman who loved a priest. Kneel behind a stone wall until the hooves die away and the sparks go out."
+      "texto": "The crackle became hoofbeats. Mula Sem Cabeça rides the roads of the interior with fire where her head should be. She was once a woman who loved a priest. Kneel behind a stone wall. I ducked as hooves struck sparks."
     },
     {
       "beat": "card_final",
@@ -70,18 +70,18 @@
         "protecao": "climb a tree that leans",
         "medo": 5
       },
-      "texto": "In the deep Amazon, you smell the Mapinguari before you see it. It has one eye and a mouth in its belly. Roots snap under its feet. Climb a tree that leans across a creek, and stay above the water until sunrise."
+      "texto": "My handwriting was still wet. Mapinguari, from the deep Amazon. One eye and a mouth in its belly. Roots snap under its feet. Climb a tree that leans over water. I climbed. My brother was up there, writing."
     },
     {
       "beat": "fecho",
-      "texto": "Which one would you not survive?"
+      "texto": "He handed me the pencil. Below us, my empty boots walked home. Which one would you not survive?"
     }
   ],
-  "gancho_tela": "The footprints are getting closer",
+  "gancho_tela": "His boots came home alone",
   "planos": [
     [
-      "Curupira's backward footprints in black mud. One enormous bare footprint next to a single leather boot, a red drop in the heel, two smaller tracks point the opposite way. Single scene from directly overhead",
-      "Backward footprints coming out of dark trees"
+      "Two empty leather boots walking out of dark trees, a folded handwritten warning inside one boot",
+      "A folded list tucked inside an empty leather boot beside backward tracks"
     ],
     [
       "Curupira stepping backwards under giant ferns",
@@ -104,8 +104,8 @@
       "A tree leaning above a narrow creek"
     ],
     [
-      "Five pairs of eyes between palm leaves",
-      "A lone boot beside backward footprints"
+      "An adult brother handing a pencil to the climber above a creek",
+      "Two empty boots walking down the moonlit trail leaving tracks behind"
     ]
   ]
 }

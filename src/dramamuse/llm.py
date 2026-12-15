@@ -440,7 +440,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
         if not ct.tomadas:
             raise ValueError(
                 "roteiro_template so vale no perfil EN; ajuste DRAMAMUSE_PERFIL")
-        formato = roteiros_registro.formato_para_prompt(roteiro_template)
+        formato = roteiros_registro.formato_para_prompt(roteiro_template, template_video)
         if formato["template"] == roteiros_registro.PADRAO:
             formato = None
         elif dry_run:
@@ -466,7 +466,7 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema = (SYSTEM_EN_ANIMADO if template_video == "animado"
+        sistema = (SYSTEM_EN_ANIMADO if template_video in ("animado", "roleta")
                    else SYSTEM_EN)
         if formato:
             from .llm_prompt import SYSTEM_EN_PILOTO

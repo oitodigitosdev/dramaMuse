@@ -39,6 +39,12 @@ registrado é o do pipeline.
 O pipeline chama `renderizar_animado` pelo despacho de templates
 (`pipeline._render_animado`), depois do roteiro aprovado: o piloto faz a
 narracao TTS, as imagens e a legenda proprias do T2.
+
+T5 Roleta reusa este adaptador com `roleta=True`: o minimo ganha o bloco
+`roleta` montado da criatura real do roteiro aprovado (o asset `monstro`), sem
+trocar nenhuma fala; a abertura fica em no maximo 3 s (`ROLETA_ABERTURA_MAX_S`),
+com alternativas plausiveis e escolha explicita persistida em `t2/roleta.json`
+pelo piloto, inclusive no dry-run. O resultado sai com `renderer=remotion_t5`.
 """
 from __future__ import annotations
 
@@ -64,6 +70,7 @@ ESTILO = "recortes"
 PERFIL = "en_folclore"
 FORMATO = "minimo"
 RENDERER = "remotion_t2"
+RENDERER_T5 = "remotion_t5"
 TEMPLATE_NOME = "animado"
 ENV_SO_PROPS = "DRAMAMUSE_T2_SO_PROPS"
 ENV_MASCOTE_DIR = "DRAMAMUSE_T2_MASCOTE_DIR"
@@ -116,7 +123,7 @@ def _exemplo_resolvido() -> dict:
     return dados
 
 
-def _regras(piloto: bool = False) -> str:
+def _regras(piloto: bool = False, roleta: bool = False) -> str:
     """Regras do formato mínimo, com os valores válidos vindos do piloto."""
     papeis = ", ".join(PAPEIS_VALIDOS)
     momentos = ", ".join(MOMENTOS_VALIDOS)
@@ -138,6 +145,13 @@ def _regras(piloto: bool = False) -> str:
         "script calls the narrator an adult or gives him a name. Adults "
         "(grandmother, father, neighbor) may appear only as secondary "
         "characters.\n")
+    regra_roleta = (
+        "- T5 ROLETA: the first scene line is the roulette question and must end "
+        "with `?`. Create exactly ONE `recorte` with `papel: \"monstro\"` (the "
+        "creature of the night); do not add a second monster body (a `_rosto` "
+        "close-up is not a body). Keep every scene line exactly as in the "
+        "English script.\n"
+        if roleta else "")
     return (
         "RULES\n"
         "- Top level: `assets` (non-empty list) and `cenas` (non-empty list).\n"
@@ -172,6 +186,7 @@ def _regras(piloto: bool = False) -> str:
         + " of the scenes (rounded up, minimum one) must carry it too. Do not "
         "leave every `mascote` null.\n"
         + narrador
+        + regra_roleta
         + "- First scene should be `gancho` and the last one `fim` (the last line "
         "of the episode).\n"
         "- Image ceiling: each asset generates one image, plus one per extra "
@@ -263,7 +278,7 @@ def _resumo_da_biblioteca(roteiro: dict) -> str:
     return corpo + "\n" + "\n".join(linhas) + "\n"
 
 
-def _prompt_usuario(roteiro: dict) -> str:
+def _prompt_usuario(roteiro: dict, *, roleta: bool = False) -> str:
     fonte = {
         "titulo": roteiro.get("titulo", ""),
         "cenas": [{"id": f"c{i:02d}", "fala": c.get("fala", "")}
@@ -272,7 +287,7 @@ def _prompt_usuario(roteiro: dict) -> str:
     return (
         "Convert the ENGLISH SCRIPT below into the minimal T2 script.\n\n"
         + _regras(piloto=(roteiro.get("roteiro_template") or {}).get("template")
-                  not in (None, "espelho"))
+                  not in (None, "espelho"), roleta=roleta)
         + _resumo_da_biblioteca(roteiro)
         + "\nSOLVED EXAMPLE (same shape as `piloto/silbon_minimo.json`, without "
         "the `template` field):\n"
@@ -422,6 +437,202 @@ def _minimo_dry_run(roteiro: dict) -> dict:
 
 
 # --------------------------------------------------------------------------
+# T5 Roleta
+# --------------------------------------------------------------------------
+# Alternativas plausíveis para a roda: nunca são escolhidas (a escolha é
+# explícita na criatura real do episódio), por isso o sujeito não é gerado.
+# Nomes genéricos, fora do exemplo `piloto/roleta_minimo.json`, para não impor
+# o template de exemplo a um roteiro aprovado.
+_ROLETA_ALTERNATIVAS = (
+    {
+        "id": "vigia",
+        "nome": "The Pale Watcher",
+        "epiteto": "the face at the window",
+        "nomes": ["it"],
+        "sujeito": "pale tall figure standing perfectly still at a dark window, "
+                   "long thin fingers on the glass, face blurred in shadow, "
+                   "single isolated figure, 2D vector illustration",
+        "ficha": {"titulo": "THE PALE WATCHER",
+                  "subtitulo": "THE FACE AT THE WINDOW",
+                  "linhas": ["It waits outside every night",
+                             "It never blinks first"]},
+    },
+    {
+        "id": "viajante",
+        "nome": "The Hollow Traveler",
+        "epiteto": "the stranger on the road",
+        "nomes": ["it"],
+        "sujeito": "tall thin traveler in a long dark coat and a hat pulled low, "
+                   "empty eyes, walking alone on an empty night road, single "
+                   "isolated figure, 2D vector illustration",
+        "ficha": {"titulo": "THE HOLLOW TRAVELER",
+                  "subtitulo": "THE STRANGER ON THE ROAD",
+                  "linhas": ["It asks for directions", "It never reaches town"]},
+    },
+    {
+        "id": "cantora",
+        "nome": "The Drowned Singer",
+        "epiteto": "the voice under the bridge",
+        "nomes": ["it"],
+        "sujeito": "pale woman in a soaked dark dress, long wet hair over her "
+                   "face, standing ankle deep in black water under a bridge, "
+                   "single isolated figure, 2D vector illustration",
+        "ficha": {"titulo": "THE DROWNED SINGER",
+                  "subtitulo": "THE VOICE UNDER THE BRIDGE",
+                  "linhas": ["You hear her before you see her",
+                             "She sings only at night"]},
+    },
+)
+
+
+def _criatura_valida(entrada) -> dict | None:
+    """Criatura de `roleta.criaturas` copiada para o mínimo (ou None)."""
+    if not isinstance(entrada, dict):
+        return None
+    cid = entrada.get("id")
+    nome = entrada.get("nome")
+    sujeito = entrada.get("sujeito")
+    if not (isinstance(cid, str) and cid.strip()
+            and isinstance(nome, str) and nome.strip()
+            and isinstance(sujeito, str) and sujeito.strip()):
+        return None
+    criatura = {"id": cid.strip(), "nome": nome.strip(), "sujeito": sujeito}
+    if isinstance(entrada.get("epiteto"), str):
+        criatura["epiteto"] = entrada["epiteto"]
+    if isinstance(entrada.get("nomes"), list):
+        nomes = [str(nome_) for nome_ in entrada["nomes"]
+                 if isinstance(nome_, str) and nome_.strip()]
+        if nomes:
+            criatura["nomes"] = nomes
+    if isinstance(entrada.get("ficha"), dict):
+        criatura["ficha"] = copy.deepcopy(entrada["ficha"])
+    return criatura
+
+
+def _criatura_do_monstro(monstro: dict) -> dict:
+    """Criatura real do episódio: o asset `monstro` do roteiro aprovado.
+
+    O sujeito e a ficha saem intactos do mínimo; a roda nunca reescreve a
+    criatura que o roteiro já aprovou.
+    """
+    ficha = monstro.get("ficha") if isinstance(monstro.get("ficha"), dict) else None
+    nome = ""
+    if ficha and isinstance(ficha.get("titulo"), str) and ficha["titulo"].strip():
+        nome = ficha["titulo"].strip()
+    if not nome:
+        for candidato in monstro.get("nomes") or []:
+            if isinstance(candidato, str) and candidato.strip():
+                nome = candidato.strip()
+                break
+    if not nome:
+        nome = str(monstro.get("id") or "The Creature").replace("_", " ").title()
+    criatura = {"id": str(monstro["id"]), "nome": nome,
+                "sujeito": str(monstro["sujeito"])}
+    if ficha:
+        criatura["ficha"] = copy.deepcopy(ficha)
+        if isinstance(ficha.get("subtitulo"), str) and ficha["subtitulo"].strip():
+            criatura["epiteto"] = ficha["subtitulo"].strip()
+    nomes = [str(nome_) for nome_ in (monstro.get("nomes") or [])
+             if isinstance(nome_, str) and nome_.strip()]
+    if nomes:
+        criatura["nomes"] = nomes
+    return criatura
+
+
+def _com_roleta(minimo: dict, roteiro: dict) -> dict:
+    """Adiciona o bloco `roleta` (T5) sem tocar numa única palavra das falas.
+
+    A pergunta é a primeira fala aprovada (a validação do piloto exige a
+    igualdade e o `?`; trocar ou acrescentar palavras é proibido). A criatura
+    real é o asset `monstro` do próprio mínimo — nada de importar o exemplo do
+    piloto —, com escolha explícita em `escolhida` para o piloto persistir a
+    mesma criatura em `roleta.json` (inclusive no dry-run). As demais criaturas
+    da roda são alternativas plausíveis que nunca são renderizadas.
+    """
+    resolvido = copy.deepcopy(minimo)
+    cenas = resolvido.get("cenas") or []
+    if not cenas or not isinstance(cenas[0], dict):
+        raise ValueError("roleta exige roteiro mínimo com cenas")
+    pergunta = cenas[0].get("fala")
+    if not isinstance(pergunta, str) or not pergunta.strip():
+        raise ValueError("roleta exige a primeira fala do roteiro aprovado")
+    abertura, fim, resto = pergunta.partition("?")
+    if fim and resto.strip() and len(cenas) > 1:
+        pergunta = abertura + fim
+        cenas[0]["fala"] = pergunta
+        cenas[1]["fala"] = resto.strip() + " " + cenas[1]["fala"]
+    if (not pergunta.rstrip().endswith("?") or len(pergunta.split()) > 10
+            or (resto.strip() and len(cenas) < 2)):
+        raise ValueError(
+            "roleta exige que a primeira fala do roteiro aprovado seja a "
+            "pergunta do sorteio; trocar ou acrescentar palavras é proibido")
+    monstro = next((asset for asset in resolvido.get("assets") or []
+                    if isinstance(asset, dict) and asset.get("papel") == "monstro"
+                    and not str(asset.get("id") or "").endswith("_rosto")), None)
+    if monstro is None:
+        raise ValueError(
+            "roleta exige o asset `monstro` do roteiro aprovado para a roda")
+
+    origem = roteiro.get("roleta") if isinstance(roteiro.get("roleta"), dict) else {}
+    real_minimo = _criatura_do_monstro(monstro)
+    real = real_minimo
+    # Quando o roteiro aprovado já cataloga a criatura da noite, ela manda: o
+    # piloto aplica esse sujeito/nomes/ficha ao corpo do monstro (o mesmo que
+    # `_resolver_roleta` faria), então a roda revela a criatura real aprovada.
+    # Sem catálogo, a criatura real é o próprio asset `monstro` do mínimo.
+    origem_criaturas: list[dict] = []
+    for bruta in origem.get("criaturas") or []:
+        criatura = _criatura_valida(bruta)
+        if criatura is not None:
+            origem_criaturas.append(criatura)
+    identidade = None
+    escolhida_origem = origem.get("escolhida")
+    if isinstance(escolhida_origem, str):
+        identidade = next((c for c in origem_criaturas
+                           if c["id"] == escolhida_origem), None)
+    if identidade is None:
+        identidade = next((c for c in origem_criaturas
+                           if c["id"] == real["id"] or
+                           c.get("sujeito") == real["sujeito"]), None)
+    if identidade is not None:
+        real = copy.deepcopy(identidade)
+        if not real.get("nomes") and real_minimo.get("nomes"):
+            # Nomes do monstro aprovado seguem valendo para casar as falas.
+            real["nomes"] = list(real_minimo["nomes"])
+
+    criaturas: list[dict] = [real]
+    ids = {real["id"]}
+    for criatura in origem_criaturas:
+        if criatura["id"] in ids:
+            continue
+        criaturas.append(criatura)
+        ids.add(criatura["id"])
+    alvo = max(int(PILOTO.ROLETA_MIN_CRIATURAS), 3)
+    for alternativa in _ROLETA_ALTERNATIVAS:
+        if len(criaturas) >= alvo:
+            break
+        if alternativa["id"] in ids:
+            continue
+        criaturas.append(copy.deepcopy(alternativa))
+        ids.add(alternativa["id"])
+
+    cor = origem.get("cor")
+    if not (isinstance(cor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", cor)):
+        cor = PILOTO.ROLETA_COR_PADRAO
+    bloco = {
+        "pergunta": pergunta,
+        "cor": cor,
+        "criaturas": criaturas,
+        "escolhida": real["id"],
+    }
+    seed = origem.get("seed")
+    if isinstance(seed, str) and seed.strip():
+        bloco["seed"] = seed
+    resolvido["roleta"] = bloco
+    return resolvido
+
+
+# --------------------------------------------------------------------------
 # API
 # --------------------------------------------------------------------------
 def _minimo_salvo(pasta, roteiro: dict, falas_roteiro: str) -> dict | None:
@@ -444,7 +655,8 @@ def _minimo_salvo(pasta, roteiro: dict, falas_roteiro: str) -> dict | None:
         return None
 
 
-def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None) -> dict:
+def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None,
+                  roleta: bool = False) -> dict:
     """Roteiro mínimo do T2 a partir do roteiro EN (`titulo` + `cenas[].fala`).
 
     Com `pasta`, reusa `<pasta>/t2/roteiro_minimo.json` quando as falas ainda
@@ -453,39 +665,55 @@ def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None) -> dict:
     tentativa com o erro devolvido, e a segunda reprovação levanta
     `recuperacao.Permanente` (falha de contrato, não transitória).
     Com dry_run monta um mínimo determinístico que passa na mesma validação.
+
+    Com `roleta=True` (T5), acrescenta ao mínimo o bloco `roleta` montado da
+    criatura REAL do roteiro aprovado (o asset `monstro`), sem tocar em nenhuma
+    fala: a pergunta é a primeira fala, a escolha é explícita e as alternativas
+    da roda são plausíveis e nunca renderizadas.
     """
     falas_roteiro = _falas_do_roteiro(roteiro)
     salvo = _minimo_salvo(pasta, roteiro, falas_roteiro)
     if salvo is not None:
-        return salvo
-    if dry_run:
-        return _minimo_dry_run(roteiro)
+        minimo = salvo
+    elif dry_run:
+        minimo = _minimo_dry_run(roteiro)
+    else:
+        from .. import llm
 
-    from .. import llm
-
-    mensagens = [
-        {"role": "system", "content": SISTEMA},
-        {"role": "user", "content": _prompt_usuario(roteiro)},
-    ]
-    ultimo_erro: Exception | None = None
-    for tentativa in range(2):
-        texto = llm.completar(mensagens)
-        try:
-            return _preparar_minimo(_extrair_json(texto), roteiro, falas_roteiro)
-        except ValueError as erro:
-            ultimo_erro = erro
-            if tentativa == 1:
+        mensagens = [
+            {"role": "system", "content": SISTEMA},
+            {"role": "user", "content": _prompt_usuario(roteiro, roleta=roleta)},
+        ]
+        ultimo_erro: Exception | None = None
+        minimo = None
+        for tentativa in range(2):
+            texto = llm.completar(mensagens)
+            try:
+                dados_llm = _extrair_json(texto)
+                # A roda do T5 é montada pelo adaptador a partir do asset
+                # `monstro`; um bloco `roleta` vindo do LLM nunca é aceito.
+                dados_llm.pop("roleta", None)
+                minimo = _preparar_minimo(dados_llm, roteiro, falas_roteiro)
                 break
-            mensagens = mensagens + [
-                {"role": "assistant", "content": texto},
-                {"role": "user", "content": (
-                    f"The JSON was rejected: {erro}. Reply with the complete "
-                    "corrected minimal JSON object only, keeping the scene lines "
-                    "exactly as in the English script.")},
-            ]
-    from .. import recuperacao as rec
-    raise rec.Permanente(
-        f"roteiro mínimo reprovado após 2 tentativas: {ultimo_erro}") from ultimo_erro
+            except ValueError as erro:
+                ultimo_erro = erro
+                if tentativa == 1:
+                    break
+                mensagens = mensagens + [
+                    {"role": "assistant", "content": texto},
+                    {"role": "user", "content": (
+                        f"The JSON was rejected: {erro}. Reply with the complete "
+                        "corrected minimal JSON object only, keeping the scene lines "
+                        "exactly as in the English script.")},
+                ]
+        if minimo is None:
+            from .. import recuperacao as rec
+            raise rec.Permanente(
+                f"roteiro mínimo reprovado após 2 tentativas: {ultimo_erro}") from ultimo_erro
+    if roleta:
+        minimo = _com_roleta(minimo, roteiro)
+        PILOTO._validar_roteiro_minimo(minimo)
+    return minimo
 
 
 def _metricas(resultado: dict) -> dict:
@@ -852,7 +1080,8 @@ def _ids_da_biblioteca_usados(resultado: dict, mascote_dir: str | None) -> list[
     return ids
 
 
-def _registrar_usos(pasta: Path, resultado: dict, mascote_dir: str | None) -> None:
+def _registrar_usos(pasta: Path, resultado: dict, mascote_dir: str | None,
+                    template: str = TEMPLATE_NOME) -> None:
     """Grava `usos.jsonl` dos assets da biblioteca usados no episódio."""
     biblioteca = _biblioteca_ativa()
     if biblioteca is None:
@@ -867,7 +1096,7 @@ def _registrar_usos(pasta: Path, resultado: dict, mascote_dir: str | None) -> No
             validador = getattr(biblioteca, "arquivo_ok", None)
             if validador is not None and not validador(entrada, "base"):
                 continue
-            biblioteca.registrar_uso(id_, episodio, TEMPLATE_NOME)
+            biblioteca.registrar_uso(id_, episodio, template)
         except Exception as erro:  # noqa: BLE001 - uso não pode derrubar o T2
             print(f"aviso: falha ao registrar uso de {id_!r}: {erro}",
                   file=sys.stderr, flush=True)
@@ -1004,7 +1233,7 @@ def _slug_do_episodio(pasta: Path) -> str:
 
 def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
                        dry_run: bool, custo_runware: dict | None = None,
-                       contrato=None) -> dict:
+                       contrato=None, roleta: bool = False) -> dict:
     """Grava o mínimo em `<pasta>/t2` e roda o piloto; devolve o `short.mp4`.
 
     `trilha` é a faixa já escolhida e com crédito validado pelo prólogo do
@@ -1019,9 +1248,16 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     `{"so_props": True, ...}`. `custo_runware`, quando passado, acumula o gasto
     Runware e desliga o fallback pago do MiniMax. `contrato` define o alvo de
     loudness do áudio final (senão `perfil_ativo()`).
+
+    Com `roleta=True` (T5) o mínimo ganha a abertura da Roleta montada da
+    criatura real do roteiro aprovado (sem trocar falas) e o renderer devolvido
+    é `remotion_t5`; a escolha explícita é persistida pelo piloto em
+    `t2/roleta.json`, inclusive no dry-run.
     """
     from .. import remotion_m4
 
+    renderer = RENDERER_T5 if roleta else RENDERER
+    template = "roleta" if roleta else TEMPLATE_NOME
     if custo_runware is not None:
         # Mesmo formato do T1: `_gerar_runware` só acumula com `imagens`.
         custo_runware.setdefault("teto_usd", None)
@@ -1036,7 +1272,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     mascote_dir = exigir_mascote(dry_run=dry_run)
     sfx_origem = os.environ.get(ENV_SFX_DIR) or PILOTO.PASTA_SFX_PADRAO
 
-    minimo = montar_minimo(roteiro, dry_run=dry_run, pasta=pasta_saida)
+    minimo = montar_minimo(roteiro, dry_run=dry_run, pasta=pasta_saida,
+                           roleta=roleta)
     # Nada de caminho absoluto no artefato: a retomada em outra máquina vale.
     minimo.pop("template", None)
     if trilha:
@@ -1047,7 +1284,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     caminho_minimo.write_text(
         json.dumps(minimo, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    so_props = os.environ.get(ENV_SO_PROPS) == "1"
+    so_props = dry_run and os.environ.get(ENV_SO_PROPS) == "1"
     fontes_sfx = carregar_sfx_fontes()
     sfx_licenciado, sfx_ignorados = _preparar_sfx_licenciado(
         sfx_origem, fontes_sfx, t2 / "sfx_licenciado")
@@ -1081,14 +1318,17 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             os.environ["DRAMAMUSE_MUSICA"] = musica_antes
     _registrar_sfx_ignorados(t2, sfx_ignorados)
     if not dry_run:
-        _registrar_usos(pasta_saida, resultado, mascote_dir)
+        _registrar_usos(pasta_saida, resultado, mascote_dir, template)
     _escrever_legendas(pasta_saida, resultado)
     metricas = _metricas(resultado)
+    if resultado.get("props", {}).get(ESTILO):
+        props = json.loads(Path(resultado["props"][ESTILO]).read_text(encoding="utf-8"))
+        metricas["duracao_s"] = props.get("duracao_s", metricas["duracao_s"])
     fontes_audio = _fontes_audio(t2)
     resultado_t2 = {
         "mp4": "short.mp4",
-        "renderer": RENDERER,
-        "template": TEMPLATE_NOME,
+        "renderer": renderer,
+        "template": template,
         "metricas": metricas,
         "fontes_audio": fontes_audio,
     }
@@ -1097,8 +1337,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     if so_props:
         return {
             "so_props": True,
-            "renderer": RENDERER,
-            "template": TEMPLATE_NOME,
+            "renderer": renderer,
+            "template": template,
             "metricas": metricas,
             "fontes_audio": fontes_audio,
             **({"custo_runware": custo_runware} if custo_runware is not None else {}),
@@ -1106,6 +1346,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
 
     destino = pasta_saida / "short.mp4"
     origem = t2 / f"piloto_{ESTILO}.mp4"
+    origem.unlink(missing_ok=True)
     _renderizar_pelo_executor(t2, origem)
     if not _video_final_valido(origem):
         raise RuntimeError(

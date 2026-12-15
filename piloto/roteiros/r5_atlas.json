@@ -16,23 +16,23 @@
   "falas": [
     {
       "beat": "gancho",
-      "texto": "In Brazil, the dust whistles your name. If you hear a whistle spinning in the dust without a body, DO NOT ANSWER WITH YOUR NAME. The Saci of the backlands only needs to hear you say it once."
+      "texto": "The dust whistles your name. In Brazil, if you hear a whistle spinning in the dust without a body, DO NOT ANSWER WITH YOUR NAME. That's how the Saci of the backlands learns your voice."
     },
     {
       "beat": "aparencia",
-      "texto": "A red cap turns just above the ground. Beneath it a boy balances on one leg, grinning.\nHe smells of tobacco and wet leaves, and he lives inside the small whirlwinds that cross the banana rows at dusk."
+      "texto": "A red cap spins above the road. Under it, a one-legged trickster grins and holds a finger to his lips.\nBetween the banana trees you hear your brother calling from the porch. Your brother is beside you."
     },
     {
       "beat": "caca",
-      "texto": "He follows the sound of your name. A farmer once answered him from his porch. The next morning a little whirlwind was spinning in the kitchen. Every time the farmer spoke, a second voice came out of the dust."
+      "texto": "He calls back before you can stop him. The whistle stops. Your brother opens his mouth again and nothing comes out. From the porch, his voice begs you to come closer."
     },
     {
       "beat": "regra",
-      "texto": "If you hear the whistle start, toss a knotted rope into the dust. Never say your name. He must untie every knot before he can follow, and you have until the last loop slips free."
+      "texto": "If you hear it, throw a knotted rope into the dust. Never stop walking. DO NOT ANSWER WITH YOUR NAME. The Saci must undo every knot before he can follow. With the last length of rope, you tie one tight knot around your wrist."
     },
     {
       "beat": "fecho",
-      "texto": "THE LAST KNOT HAS COME UNDONE. WALK HOME AND DO NOT TURN AROUND."
+      "texto": "THE ROPE TIGHTENS. YOUR BROTHER'S VOICE WHISPERS FROM THE KNOT. DON'T UNTIE IT."
     }
   ],
   "gancho_tela": "The dust knows your name",
@@ -46,20 +46,20 @@
       "A one-legged boy balancing beneath the cap"
     ],
     [
-      "A whirl of tobacco leaves near a barn",
-      "Two banana leaves closing around a red cap"
+      "Two adult brothers standing shoulder to shoulder among banana leaves",
+      "A distant empty porch beyond the banana trees"
     ],
     [
-      "Small circles of dust turning around a traveler's boots",
-      "A tiny whirlwind on the kitchen table mimicking a farmer speaking"
+      "An adult farmer touching his silent throat",
+      "A stripe of swirling dust curling away from an empty porch"
     ],
     [
       "A knotted rope landing in the dirt",
       "Saci pulling at the final loop"
     ],
     [
-      "The last knot slipping free",
-      "A traveler walking toward a lit porch without looking back"
+      "A knotted rope pulling tight on a farmer's wrist",
+      "A tiny spiral of dust rising from the knot on the wrist"
     ]
   ]
 }

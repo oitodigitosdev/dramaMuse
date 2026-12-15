@@ -418,14 +418,15 @@ def _placeholder_fundo(nome: str, destino: Path) -> None:
     img.save(destino, "PNG")
 
 
-def _gerar_imagem_real(sujeito: str, tipo: str, destino: Path, raws: Path) -> None:
+def _gerar_imagem_real(sujeito: str, tipo: str, destino: Path, raws: Path, *, custo=None) -> None:
     """Mesma função de imagem do piloto T2 (não roda no piloto offline)."""
     from dramamuse import remotion_m4
 
+    opcoes = {"custo": custo, "permitir_minimax": False} if custo is not None else {}
     raw = raws / f"{destino.stem}.png"
     if not remotion_m4._tentar_gerar_imagem(  # noqa: SLF001 - helper do pipeline
         prompt_do_asset(sujeito, tipo), raw,
-        "9:16" if tipo == "fundo" else "1:1",
+        "9:16" if tipo == "fundo" else "1:1", **opcoes,
     ):
         raise RuntimeError(f"provedor de imagem recusou o asset {destino.stem!r}")
     if tipo == "fundo":
@@ -436,7 +437,7 @@ def _gerar_imagem_real(sujeito: str, tipo: str, destino: Path, raws: Path) -> No
     raw.unlink(missing_ok=True)
 
 
-def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
+def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *, custo=None) -> dict:
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
@@ -457,7 +458,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool) -> dict:
                 if not dry_run:
                     raws = trabalho / "raw"
                     raws.mkdir()
-                    _gerar_imagem_real(sujeito, tipo, temporario, raws)
+                    _gerar_imagem_real(sujeito, tipo, temporario, raws, **({"custo": custo} if custo is not None else {}))
                 elif tipo == "fundo":
                     _placeholder_fundo(nome, temporario)
                 else:

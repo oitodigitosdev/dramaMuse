@@ -84,6 +84,7 @@ DONOS: dict[str, tuple[str, ...]] = {
         "render.montar_tomadas",
         "capa._cartela_final",
         "templates.animado.renderizar_animado",
+        "templates.ilustrado.renderizar_ilustrado",
     ),
     "temporada.json": (),  # legado da serie: so leitura
     "trocas.json": ("modelado.trocas_salvas",),
@@ -197,7 +198,8 @@ def verifier_policy():
     root = Path(__file__).parent
     names = ("artifacts.py", "verificar.py", "contrato.py", "subs.py",
              "audiovisual.py", "temas.py", "estilo_xilogravura.py",
-             "abertura.py", "modelado.py")
+             "abertura.py", "modelado.py", "templates/registro.py",
+             "roteiros/registro.py", "roteiros/catalogo.json")
     from .audiovisual import PoliticaAV
     from . import temas
     base_jev = os.getenv("TYPESAFE_BASE", temas.BASE_JEV_PADRAO).rstrip("/")
