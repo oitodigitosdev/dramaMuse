@@ -35,9 +35,10 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
         if (duracao <= 0) return null;
         // A cena anterior ganha 8 frames extras para misturar no whip.
         const extra = ehWhip(cenas[i + 1]) ? FRAMES_WHIP : 0;
+        const jaRevelada = i === 0 && props.roleta && cena.insercao?.tipo === "ficha";
         return (
           <Sequence key={cena.id ?? i} from={from} durationInFrames={duracao + extra} name={cena.id ?? `cena-${i}`}>
-            <Cena cena={cena} estilo={estilo} palavras={props.palavras ?? []} abertura={i === 0} />
+            <Cena cena={jaRevelada ? { ...cena, insercao: null } : cena} estilo={estilo} palavras={props.palavras ?? []} abertura={i === 0} />
           </Sequence>
         );
       })}

@@ -537,13 +537,23 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
     );
   };
 
+  const camadaDoAlvo = (alvo: string | null): Camada | undefined =>
+    alvo ? cena.camadas.find((c) => (c.id ?? c.src) === alvo) : undefined;
+
+  // A perspectiva deitada comprime o objeto na base do palco. No plano
+  // dedicado, mostre a pista de cima, sem o corpo dos personagens à frente.
+  const alvo = camadaDoAlvo(plano?.alvo ?? null);
+  const pista = alvo?.deitado && !silhueta && tempo >= (alvo.aparece_em ?? 0)
+    ? alvo : undefined;
+  const progresso = planoFrame / Math.max(1, planoFrames - 1);
+
   type Item = { z: number; ordem: number; node: React.ReactNode };
   const itens: Item[] = [];
   cena.camadas.forEach((camada, i) => {
-    if (camada.sobre_escuro) return;
+    if (pista || camada.sobre_escuro) return;
     itens.push({ z: camada.z ?? 0, ordem: i, node: renderizarCamada(camada, i, false) });
   });
-  if (cena.mascote) {
+  if (!pista && cena.mascote) {
     itens.push({ z: cena.mascote.z ?? 0, ordem: itens.length, node: renderizarMascote() });
   }
   itens.sort((a, b) => a.z - b.z || a.ordem - b.ordem);
@@ -564,9 +574,6 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
     cena.transicao === "whip_dir"
       ? W * (1 - Easing.out(Easing.cubic)(progressoTransicao))
       : -W * (1 - Easing.out(Easing.cubic)(progressoTransicao));
-
-  const camadaDoAlvo = (alvo: string | null): Camada | undefined =>
-    alvo ? cena.camadas.find((c) => (c.id ?? c.src) === alvo) : undefined;
 
   const glows: React.ReactNode[] = [];
   for (const efeito of pulsos) {
@@ -705,13 +712,6 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
               <Particulas tipo={cena.particulas} semente={`${cena.id}-part`} silhueta={silhueta} />
             </div>
 
-            {cena.insercao ? (
-              <div style={{ position: "absolute", inset: 0, zIndex: 6 }}>
-                <Insercao insercao={cena.insercao} frame={frame} fps={fps}
-                  tempo={tempo - cena.ini} />
-              </div>
-            ) : null}
-
             {glows}
 
             {cena.vinheta_fecha ? (
@@ -741,6 +741,25 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
           </div>
         </Camera>
       </div>
+
+      {pista ? (
+        <AbsoluteFill style={{
+          alignItems: "center", justifyContent: "center",
+          background: "radial-gradient(ellipse at center, rgba(30,21,16,0.22), rgba(10,7,4,0.76))",
+        }}>
+          <Img src={staticFile(pista.src)} style={{
+            width: "66%", height: "48%", objectFit: "contain",
+            transform: `perspective(1800px) rotateX(16deg) rotate(-9deg) scale(${0.95 + 0.08 * progresso})`,
+            filter: "drop-shadow(0 14px 18px rgba(0,0,0,0.48))",
+          }} />
+        </AbsoluteFill>
+      ) : null}
+
+      {cena.insercao ? (
+        <AbsoluteFill style={{ zIndex: 6 }}>
+          <Insercao insercao={cena.insercao} frame={frame} fps={fps} tempo={tempo - cena.ini} />
+        </AbsoluteFill>
+      ) : null}
 
       <div style={{ position: "absolute", inset: 0, zIndex: 7 }}>
         <Legenda palavras={palavras} cena={cena} tempo={tempo} fps={fps} />
