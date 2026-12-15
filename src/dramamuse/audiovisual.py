@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING
 
@@ -154,7 +155,9 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
     base = int(altura * 0.55) if gancho else int(altura * FAIXA_LEGENDA[1])
     recorte = quadro.crop((0, topo, largura, base))
     bruto = _medir_texto(_ocr(recorte), tempo, esperado, gancho, altura, politica)
-    if bruto["texto_presente"] and bruto["legibilidade_geometrica"]:
+    # Gancho e texto grande da capa no topo, nao legenda karaoke: o passe bruto
+    # basta; as mascaras de cor de legenda so fazem sentido para legenda.
+    if gancho or (bruto["texto_presente"] and bruto["legibilidade_geometrica"]):
         return {**bruto, "ocr": "bruto"}
     # Luz de cena na cor da enfase (LED carmim) cola um glifo na palavra.
     # A mascara amarela/branca ja tem a legenda; a enfase so entra se ela falhar.
@@ -234,7 +237,9 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
     # O texto do gancho fica so na capa/frame 0; a OCR mede as legendas faladas.
     amostras = detalhes["amostras_texto"]
     erros = []
-    for instantes, texto, eh_gancho in pedidos:
+
+    def _processar_pedido(pedido):
+        instantes, texto, eh_gancho = pedido
         escolhida = None
         erro_total = None
         for tempo in instantes:
@@ -249,7 +254,16 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
             if escolhida is None:
                 escolhida = amostra
         if escolhida is None:
-            erros.append(erro_total or "sem leitura")
+            return None, erro_total or "sem leitura"
+        return escolhida, None
+
+    resultados_texto = []
+    if pedidos:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            resultados_texto = list(executor.map(_processar_pedido, pedidos))
+    for (escolhida, erro), (_tempos_pedido, _texto_pedido, eh_gancho) in zip(resultados_texto, pedidos):
+        if escolhida is None:
+            erros.append(erro)
             continue
         escolhida["tipo"] = "gancho" if eh_gancho else "legenda"
         amostras.append(escolhida)
@@ -270,27 +284,67 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                      f"{legiveis}/{len(pedidos)} amostras com glifos e linhas conformes",
                      f"glifos >= {politica.altura_glifo_min_relativa:g} da altura; legenda <=2 linhas",
                      obrigatoria=politica.texto_obrigatorio)]
-    inicio = 0.0
     tomadas = manifesto.get("tomadas") or []
     erros_mov = []
+
+    def _medir_tomada(inicio_tomada: float, tomada: dict):
+        duracao = float(tomada["duracao_s"])
+        if not math.isfinite(duracao) or duracao <= 0:
+            raise ValueError("duracao invalida")
+        tempos = [inicio_tomada + duracao * frac for frac in (0.2, 0.5, 0.8)]
+        quadros = []
+        for tempo in tempos:
+            imagem = _quadro(mp4, tempo).convert("L")
+            w, h = imagem.size
+            quadros.append(imagem.crop((int(w * .1), int(h * .35),
+                                        int(w * .9), int(h * .55))).resize((160, 96)))
+        mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
+                    for a, b in zip(quadros, quadros[1:])]
+        return {"inicio_s": inicio_tomada, "tempos_s": tempos,
+                "mudanca_pixel_media": mudancas,
+                "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas)}, duracao
+
+    # Inicios "otimistas" (como se todas as tomadas fossem validas) para rodar
+    # as tomadas em paralelo; na reconciliacao abaixo uma falha anterior e
+    # corrigida rodando a tomada seguinte no inicio real.
+    inicios_previstos = []
+    inicio_previsto = 0.0
     for tomada in tomadas:
+        inicios_previstos.append(inicio_previsto)
         try:
-            duracao = float(tomada["duracao_s"])
-            if not math.isfinite(duracao) or duracao <= 0:
-                raise ValueError("duracao invalida")
-            tempos = [inicio + duracao * frac for frac in (0.2, 0.5, 0.8)]
-            quadros = []
-            for tempo in tempos:
-                imagem = _quadro(mp4, tempo).convert("L")
-                w, h = imagem.size
-                quadros.append(imagem.crop((int(w * .1), int(h * .35),
-                                            int(w * .9), int(h * .55))).resize((160, 96)))
-            mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
-                        for a, b in zip(quadros, quadros[1:])]
-            detalhes["amostras_movimento"].append({"inicio_s": inicio,
-                "tempos_s": tempos, "mudanca_pixel_media": mudancas,
-                "movimento_observado": all(m >= politica.mudanca_pixel_min for m in mudancas)})
-            inicio += duracao
+            duracao_prevista = float(tomada["duracao_s"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        if math.isfinite(duracao_prevista) and duracao_prevista > 0:
+            inicio_previsto += duracao_prevista
+
+    def _trabalho_tomada(item):
+        inicio_tomada, tomada = item
+        try:
+            amostra_tomada, duracao_tomada = _medir_tomada(inicio_tomada, tomada)
+            return amostra_tomada, duracao_tomada, None
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erro:
+            return None, None, type(erro).__name__
+
+    resultados_mov = []
+    if tomadas:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            resultados_mov = list(executor.map(
+                _trabalho_tomada, zip(inicios_previstos, tomadas)))
+    inicio = 0.0
+    for tomada, inicio_previsto_t, (amostra_tomada, duracao_tomada, erro_tomada) in zip(
+            tomadas, inicios_previstos, resultados_mov):
+        if abs(inicio_previsto_t - inicio) <= 1e-12:
+            if amostra_tomada is None:
+                erros_mov.append(erro_tomada)
+            else:
+                detalhes["amostras_movimento"].append(amostra_tomada)
+                inicio += duracao_tomada
+            continue
+        try:
+            amostra_tomada, duracao_tomada = _medir_tomada(inicio, tomada)
+            detalhes["amostras_movimento"].append(amostra_tomada)
+            inicio += duracao_tomada
         except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as erro:
             erros_mov.append(type(erro).__name__)
     medidas = detalhes["amostras_movimento"]

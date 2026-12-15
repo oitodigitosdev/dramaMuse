@@ -20,10 +20,11 @@ import os
 import re
 import subprocess
 import textwrap
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from typing import Literal, TypeAlias
 
-from PIL import Image, ImageDraw, ImageFont, ImageStat
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageStat
 
 from .abertura import checar_abertura
 from .legenda import termos_de_prompt
@@ -95,7 +96,7 @@ def _moov_antes_de_mdat(caminho: str) -> bool:
 
 
 def _ffmpeg_stderr(mp4: str, filtro: str) -> str:
-    r = subprocess.run(["ffmpeg", "-nostats", "-i", mp4, "-af", filtro, "-f", "null", "-"],
+    r = subprocess.run(["ffmpeg", "-nostats", "-i", mp4, "-vn", "-af", filtro, "-f", "null", "-"],
                        capture_output=True, text=True, check=True)
     return r.stderr
 
@@ -112,6 +113,37 @@ def _pausas_mudas(mp4: str, dur: float) -> int:
     return sum(1 for t in inicios if 0.5 <= float(t) <= dur - 2.0)
 
 
+_LUFS_PADRAO = _lufs
+_PAUSAS_MUDAS_PADRAO = _pausas_mudas
+FILTRO_AUDIO_COMBINADO = "ebur128,silencedetect=n=-45dB:d=0.25"
+
+
+def _medidas_audio(mp4: str, dur: float) -> tuple[float, int]:
+    """Mede loudness e pausas mudas numa unica passada de ffmpeg.
+
+    Se `_lufs` ou `_pausas_mudas` foram trocados (monkeypatch em teste), chama
+    os substitutos em vez de rodar o filtro combinado para eles.
+    """
+    lufs_padrao = _lufs is _LUFS_PADRAO
+    pausas_padrao = _pausas_mudas is _PAUSAS_MUDAS_PADRAO
+    if lufs_padrao and pausas_padrao:
+        saida = _ffmpeg_stderr(mp4, FILTRO_AUDIO_COMBINADO)
+        lufs = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", saida)[-1])
+        inicios = re.findall(r"silence_start: (-?[\d.]+)", saida)
+        pausas = sum(1 for t in inicios if 0.5 <= float(t) <= dur - 2.0)
+        return lufs, pausas
+    lufs = _lufs(mp4) if not lufs_padrao else None
+    pausas = _pausas_mudas(mp4, dur) if not pausas_padrao else None
+    if lufs is None or pausas is None:
+        saida = _ffmpeg_stderr(mp4, FILTRO_AUDIO_COMBINADO)
+        if lufs is None:
+            lufs = float(re.findall(r"I:\s+(-?[\d.]+) LUFS", saida)[-1])
+        if pausas is None:
+            inicios = re.findall(r"silence_start: (-?[\d.]+)", saida)
+            pausas = sum(1 for t in inicios if 0.5 <= float(t) <= dur - 2.0)
+    return lufs, pausas
+
+
 def _quadro(mp4: str, t: float) -> Image.Image:
     r = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", mp4,
                         "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
@@ -124,10 +156,16 @@ def _checar_legenda_visivel(quadro: Image.Image) -> bool:
     enfase (&H003333FF). Contar as duas cores evita reprovar justamente o
     evento em que a palavra de impacto esta so com a terceira cor."""
     w, h = quadro.size
-    px = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1]))).tobytes()
-    visiveis = sum(1 for i in range(0, len(px), 3)
-                   if (px[i] > 180 and px[i + 1] > 160 and px[i + 2] < 90)
-                   or (px[i] > 180 and px[i + 1] < 90 and px[i + 2] < 90))
+    recorte = quadro.crop((0, int(h * FAIXA_LEGENDA[0]), w, int(h * FAIXA_LEGENDA[1])))
+    vermelho, verde, azul = recorte.split()
+    r = vermelho.point(lambda v: 255 if v > 180 else 0)
+    amarelo = ImageChops.multiply(
+        ImageChops.multiply(r, verde.point(lambda v: 255 if v > 160 else 0)),
+        azul.point(lambda v: 255 if v < 90 else 0))
+    carmim = ImageChops.multiply(
+        ImageChops.multiply(r, verde.point(lambda v: 255 if v < 90 else 0)),
+        azul.point(lambda v: 255 if v < 90 else 0))
+    visiveis = ImageChops.lighter(amarelo, carmim).histogram()[255]
     return visiveis >= MIN_PIXELS_LEGENDA
 
 
@@ -188,8 +226,10 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]]) -> Checa
                     f"{vistos}/{len(amostra)} quadros com legenda", "maioria com legenda")
 
 
-def _checar_trilha(mp4: str, dur: float, manifesto: dict) -> Checagem:
-    pausas = _pausas_mudas(mp4, dur)
+def _checar_trilha(mp4: str, dur: float, manifesto: dict,
+                   pausas: int | None = None) -> Checagem:
+    if pausas is None:
+        pausas = _pausas_mudas(mp4, dur)
     nome = manifesto.get("trilha") if manifesto else "sem manifesto"
     return Checagem("trilha", pausas == 0 and nome is not None,
                     f"{nome or 'nenhuma'}; {pausas} pausas mudas",
@@ -409,17 +449,33 @@ def _checar_titulo_fora_do_frame0(pasta: str, mp4: str, fps: float, dur: float,
                          # Seek entre os dois ultimos frames: arredondar o PTS
                          # exato para 4 casas pode passar do ultimo frame.
                          max(frame0, dur - 1.5 * frame0)})
-        for tempo in tempos:
-            if tempo >= dur:
-                continue
+        tempos = [tempo for tempo in tempos if tempo < dur]
+
+        def _amostra_ocr(tempo: float) -> tuple[str, str] | None:
             try:
                 amostra = audiovisual._texto(mp4, tempo, texto, True, politica)
             except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-                problemas.append(f"OCR nao medido em {tempo:g}s ({type(exc).__name__})")
-                break
+                return ("erro", type(exc).__name__)
             if amostra.get("texto_presente"):
+                return ("achou", "")
+            return None
+
+        if tempos:
+            with ThreadPoolExecutor(max_workers=min(4, len(tempos))) as executor:
+                resultados = list(executor.map(_amostra_ocr, tempos))
+        else:
+            resultados = []
+        # Percorre em ordem de tempo: reporta o menor tempo com problema,
+        # igual ao loop sequencial que parava na primeira falha.
+        for tempo, resultado in zip(tempos, resultados):
+            if resultado is None:
+                continue
+            tipo, detalhe = resultado
+            if tipo == "erro":
+                problemas.append(f"OCR nao medido em {tempo:g}s ({detalhe})")
+            else:
                 problemas.append(f"OCR achou {texto!r} em {tempo:g}s")
-                break
+            break
     if problemas:
         return Checagem("titulo_fora_do_frame0", False, "; ".join(problemas), esperado)
     valor = "nenhum titulo/capa fora do frame 0"
@@ -628,7 +684,8 @@ def _medir(pasta: str) -> dict:
         except (TypeError, ValueError):
             hz = 0
         rapido = _moov_antes_de_mdat(mp4)
-        trilha = _checar_trilha(mp4, dur, manifesto)
+        lufs, pausas = _medidas_audio(mp4, dur)
+        trilha = _checar_trilha(mp4, dur, manifesto, pausas=pausas)
         fim = eventos[-1][1] if eventos else 0.0
         total_tomadas = sum(float(t.get("duracao_s") or 0)
                             for t in manifesto.get("tomadas") or []) if contrato.tomadas else 0.0
@@ -649,7 +706,7 @@ def _medir(pasta: str) -> dict:
                         f"{total_tomadas:.2f}s tomadas, {dur:.2f}s video",
                         "diferenca ate 0.15s")]
               if contrato.tomadas else []),
-            faixa("loudness", _lufs(mp4), contrato.lufs, " LUFS"),
+            faixa("loudness", lufs, contrato.lufs, " LUFS"),
             _checar_legendas(mp4, eventos),
             _checar_ass(pasta),
             _checar_titulo_fora_do_frame0(pasta, mp4, fps, dur, roteiro),
