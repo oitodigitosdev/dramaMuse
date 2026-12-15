@@ -412,6 +412,179 @@ def test_excecao_num_segmento_aborta_e_limpa(monkeypatch, tmp_path):
     assert not list(tmp_path.glob("short.mp4*"))
 
 
+# --- otimizacao: presets, capa no frame 0 e workers por ambiente ---
+
+def _capturar_comandos(monkeypatch):
+    comandos = []
+
+    def falso_executar(cmd, check=False, capture_output=False, text=False):
+        comandos.append(list(cmd))
+        if cmd[-1] != "-" and not os.path.exists(cmd[-1]):
+            with open(cmd[-1], "wb"):
+                pass
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(render, "_executar", falso_executar)
+    return comandos
+
+
+def _valor(cmd, chave):
+    return cmd[cmd.index(chave) + 1]
+
+
+def test_montar_usa_presets_e_funde_capa_na_passada_final(monkeypatch, tmp_path):
+    comandos = _capturar_comandos(monkeypatch)
+    imagens = [str(tmp_path / f"c{i}.png") for i in range(3)]
+    capa_jpg = str(tmp_path / "capa.jpg")
+    with open(capa_jpg, "wb"):
+        pass
+    saida = str(tmp_path / "short.mp4")
+
+    render.montar(imagens, "voz.mp3", "l.ass", saida, durs=[0.4] * 3,
+                  capa_frame0=capa_jpg)
+
+    segmentos = [c for c in comandos if ".seg" in c[-1]]
+    assert len(segmentos) == 3
+    for cmd in segmentos:
+        assert _valor(cmd, "-c:v") == "libx264"
+        assert _valor(cmd, "-preset") == "ultrafast"
+        assert _valor(cmd, "-crf") == "18"
+        assert _valor(cmd, "-pix_fmt") == "yuv420p"
+
+    final = comandos[-1]
+    assert final[-1] == saida
+    assert _valor(final, "-c:v") == "libx264"
+    assert _valor(final, "-preset") == "veryfast"
+    assert _valor(final, "-crf") == "20"
+    assert _valor(final, "-pix_fmt") == "yuv420p"
+    for chave, valor in (("-colorspace", "bt709"), ("-color_primaries", "bt709"),
+                         ("-color_trc", "bt709"), ("-ar", "48000"),
+                         ("-movflags", "+faststart")):
+        assert _valor(final, chave) == valor
+
+    # a capa entra como segunda entrada e e aplicada POR CIMA do ass no frame 0
+    assert capa_jpg in final
+    grafo = _valor(final, "-filter_complex")
+    assert "overlay=enable='eq(n,0)'" in grafo
+    assert grafo.index("ass=") < grafo.index("overlay=")
+    assert "scale=1080:1920:force_original_aspect_ratio=decrease" in grafo
+    assert "pad=1080:1920:(ow-iw)/2:(oh-ih)/2" in grafo
+    assert _valor(final, "-map") == "[v]"
+    assert final[final.index("-map", final.index("-map") + 1) + 1] == "[a]"
+
+
+def test_montar_tomadas_usa_presets_e_funde_capa_na_passada_final(monkeypatch, tmp_path):
+    comandos = _capturar_comandos(monkeypatch)
+    monkeypatch.setattr(render, "_loudnorm_medido", lambda caminho: "loudnorm=I=-14")
+    capa_jpg = str(tmp_path / "capa.jpg")
+    with open(capa_jpg, "wb"):
+        pass
+    saida = str(tmp_path / "short.mp4")
+    tomadas = [{"imagem": f"imagem-{i:02d}.png", "duracao_s": 0.4,
+                "movimento": "zoom_in", "cena": 1} for i in range(1, 3)]
+
+    render.montar_tomadas(str(tmp_path), tomadas, "voz.mp3", "l.ass", saida,
+                          capa_frame0=capa_jpg)
+
+    segmentos = [c for c in comandos if ".seg" in c[-1]]
+    assert len(segmentos) == 2
+    for cmd in segmentos:
+        assert _valor(cmd, "-preset") == "ultrafast"
+        assert _valor(cmd, "-crf") == "18"
+    final = comandos[-1]
+    assert _valor(final, "-preset") == "veryfast"
+    assert _valor(final, "-crf") == "20"
+    assert _valor(final, "-c:v") == "libx264"
+    assert _valor(final, "-pix_fmt") == "yuv420p"
+    assert _valor(final, "-colorspace") == "bt709"
+    assert capa_jpg in final
+    grafo = _valor(final, "-filter_complex")
+    assert "overlay=enable='eq(n,0)'" in grafo
+    assert grafo.index("ass=") < grafo.index("overlay=")
+
+
+def test_montar_sem_capa_mantem_comando_sem_overlay(monkeypatch, tmp_path):
+    comandos = _capturar_comandos(monkeypatch)
+    imagens = [str(tmp_path / "c0.png")]
+    saida = str(tmp_path / "short.mp4")
+    render.montar(imagens, "voz.mp3", "l.ass", saida, durs=[0.4])
+    final = comandos[-1]
+    assert "overlay" not in " ".join(final)
+    assert _valor(final, "-vf").startswith("ass=")
+    assert _valor(final, "-preset") == "veryfast"
+
+
+def test_workers_de_render_vem_de_dramamuse_render_workers(monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_RENDER_WORKERS", raising=False)
+    assert render._workers_render() == render.MAX_WORKERS_RENDER
+    monkeypatch.setenv("DRAMAMUSE_RENDER_WORKERS", "1")
+    assert render._workers_render() == 1
+    monkeypatch.setenv("DRAMAMUSE_RENDER_WORKERS", "6")
+    assert render._workers_render() == 6
+    for invalido in ("0", "-2", "abc", ""):
+        monkeypatch.setenv("DRAMAMUSE_RENDER_WORKERS", invalido)
+        assert render._workers_render() == render.MAX_WORKERS_RENDER
+
+
+def test_render_paralelo_respeita_workers_do_ambiente(monkeypatch, tmp_path):
+    monkeypatch.setenv("DRAMAMUSE_RENDER_WORKERS", "1")
+    imagens = [str(tmp_path / f"c{i}.png") for i in range(4)]
+    estado = {"agora": 0, "pico": 0}
+    trava = threading.Lock()
+
+    def falso_executar(cmd, check=False, capture_output=False, text=False):
+        if ".seg" in cmd[-1]:
+            with trava:
+                estado["agora"] += 1
+                estado["pico"] = max(estado["pico"], estado["agora"])
+            time.sleep(0.04)
+            with trava:
+                estado["agora"] -= 1
+        if cmd[-1] != "-" and not os.path.exists(cmd[-1]):
+            with open(cmd[-1], "wb"):
+                pass
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(render, "_executar", falso_executar)
+    render.montar(imagens, "voz.mp3", "l.ass", str(tmp_path / "short.mp4"),
+                  durs=[0.4] * 4)
+    assert estado["pico"] == 1
+
+
+def test_montar_funde_capa_real_no_frame0_e_limpa_do_frame1(tmp_path):
+    from PIL import Image
+
+    imagens = []
+    for i in range(2):
+        p = tmp_path / f"c{i}.png"
+        Image.new("RGB", (540, 960), (18, 16, 30)).save(p)
+        imagens.append(str(p))
+    audio = tmp_path / "voz.wav"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                    "-i", "sine=f=220:d=0.8", "-ar", "44100", str(audio)], check=True)
+    ass = tmp_path / "legendas.ass"
+    ass.write_text(ASS_MINIMO, encoding="utf-8")
+    capa_jpg = tmp_path / "capa.jpg"
+    Image.new("RGB", (1080, 1920), (250, 10, 10)).save(capa_jpg, "JPEG", quality=95)
+    saida = tmp_path / "short.mp4"
+
+    render.montar(imagens, str(audio), str(ass), str(saida), durs=[0.2, 0.2],
+                  capa_frame0=str(capa_jpg))
+
+    assert saida.exists() and saida.stat().st_size > 1000
+    frames = {}
+    for n in (0, 1):
+        png = tmp_path / f"f{n}.png"
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(saida),
+                        "-vf", f"select=eq(n\\,{n})", "-frames:v", "1", str(png)],
+                       check=True)
+        frames[n] = Image.open(png).convert("RGB")
+    r0, _, b0 = frames[0].resize((1, 1)).getpixel((0, 0))
+    r1, _, b1 = frames[1].resize((1, 1)).getpixel((0, 0))
+    assert r0 > 180 and b0 < 80       # frame 0 e a capa
+    assert r1 < 120 and b1 < 120      # frame 1 e a cena limpa
+
+
 # --- ponta a ponta com ffmpeg de verdade ---
 
 def test_montar_com_sfx_e_bt709_gera_mp4_valido(tmp_path):

@@ -30,6 +30,71 @@ def test_pipeline_dryrun(tmp_path, monkeypatch):
            "(esperado todas minimax)" in rel["motivos"]
 
 
+def test_render_com_capa_funde_na_passada_final_quando_funcao_aceita(monkeypatch, tmp_path):
+    from dramamuse import capa, pipeline
+
+    chamadas = []
+
+    def montar_falso(imagens, audio, ass, saida, durs, bgm=None, capa_frame0=None):
+        chamadas.append({"args": (imagens, audio, ass, saida), "capa_frame0": capa_frame0})
+        return saida
+
+    capa_jpg = str(tmp_path / "capa.jpg")
+    saida = str(tmp_path / "short.mp4")
+    mp = pipeline._render_com_capa_frame0(
+        montar_falso, ("i", "a", "l", saida), {"durs": [1.0]},
+        pasta=str(tmp_path), roteiro={"titulo": "t"}, prep=None, capa_jpg=capa_jpg)
+
+    assert mp == saida
+    assert chamadas == [{"args": ("i", "a", "l", saida), "capa_frame0": capa_jpg}]
+
+
+def test_render_com_capa_cai_no_queimar_sem_kwarg(monkeypatch, tmp_path):
+    from dramamuse import pipeline
+
+    queimas = []
+    monkeypatch.setattr(pipeline, "_queimar_capa_no_frame0",
+                        lambda pasta, roteiro, mp, prep=None: queimas.append(mp))
+    saida = str(tmp_path / "short.mp4")
+
+    def montar_antigo(imagens, audio, ass, saida, durs, bgm=None):
+        return saida
+
+    mp = pipeline._render_com_capa_frame0(
+        montar_antigo, ("i", "a", "l", saida), {"durs": [1.0]},
+        pasta=str(tmp_path), roteiro={"titulo": "t"}, prep=None,
+        capa_jpg=str(tmp_path / "capa.jpg"))
+    assert mp == saida and queimas == [saida]
+
+
+def test_render_com_capa_cai_no_queimar_se_queimar_foi_monkeypatched(monkeypatch, tmp_path):
+    from dramamuse import capa, pipeline
+
+    chamadas = []
+    monkeypatch.setattr(pipeline, "_capa_do_frame0",
+                        lambda pasta, roteiro, prep=None: str(tmp_path / "capa.jpg"))
+    monkeypatch.setattr(
+        capa, "queimar_no_frame0",
+        lambda vin, cjpg, vout: (chamadas.append((vin, cjpg, vout)),
+                                 open(vout, "wb").write(b"x"), vout)[-1])
+    saida = tmp_path / "short.mp4"
+    saida.write_bytes(b"x")
+
+    recebidos = []
+
+    def montar_novo(imagens, audio, ass, saida, durs, bgm=None, capa_frame0=None):
+        recebidos.append(capa_frame0)
+        return saida
+
+    mp = pipeline._render_com_capa_frame0(
+        montar_novo, ("i", "a", "l", str(saida)), {"durs": [1.0]},
+        pasta=str(tmp_path), roteiro={"titulo": "t"}, prep=None,
+        capa_jpg=str(tmp_path / "capa.jpg"))
+    assert mp == str(saida)
+    assert recebidos == [None]  # chamou sem capa_frame0 (fallback)
+    assert len(chamadas) == 1 and chamadas[0][0] == str(saida)
+
+
 def test_reaproveitar_roteiro_legado(tmp_path):
     from dramamuse.pipeline import _normalizar_roteiro
     fala = " ".join(["palavra"] * 18)

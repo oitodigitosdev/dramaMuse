@@ -37,6 +37,7 @@ pasta so e trocada no fim, com rename atomico, preservando a versao anterior em
 from __future__ import annotations
 
 import glob
+import inspect
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import json
@@ -455,6 +456,39 @@ def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> s
         if os.path.exists(tmp):
             os.remove(tmp)
     return capa_jpg
+
+
+_QUEIMAR_CAPA_ORIGINAL = _queimar_capa_no_frame0
+
+
+def _aceita_capa_frame0(funcao) -> bool:
+    """True quando a funcao de render aceita o kwarg capa_frame0 (sem quebrar monkeypatch)."""
+    try:
+        return "capa_frame0" in inspect.signature(funcao).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+def _capa_queimar_original() -> bool:
+    """False quando algum teste substituiu capa.queimar_no_frame0."""
+    from . import capa
+
+    funcao = getattr(capa, "queimar_no_frame0", None)
+    return (getattr(funcao, "__module__", "") == "dramamuse.capa"
+            and getattr(funcao, "__name__", "") == "queimar_no_frame0")
+
+
+def _render_com_capa_frame0(funcao, args, kwargs, *, pasta: str, roteiro: dict,
+                            prep, capa_jpg: str):
+    """Passa capa_frame0 para a passada final do render; cai no queimar externo
+    quando a funcao/queimar foram trocados (monkeypatch de teste)."""
+    if (_aceita_capa_frame0(funcao)
+            and _queimar_capa_no_frame0 is _QUEIMAR_CAPA_ORIGINAL
+            and _capa_queimar_original()):
+        return funcao(*args, **kwargs, capa_frame0=capa_jpg)
+    mp = funcao(*args, **kwargs)
+    _queimar_capa_no_frame0(pasta, roteiro, mp, prep=prep)
+    return mp
 
 
 def _episodio_pronto(pasta: str) -> str | None:
@@ -985,20 +1019,25 @@ def _gerar_episodio(pasta: str, tema: str, voz: str | None = None,
         print(f"juiz_visual: aviso {type(erro).__name__}", flush=True)
 
     def _render():
+        # O Buffer nao aceita capa separada: a capa com titulo vai no frame 0 do
+        # proprio video. Do frame 1 em diante a cena 1 fica sem texto queimado.
+        # Ela entra na passada final do render (junto do ass), sem um 3o re-encode.
+        capa_jpg = _capa_do_frame0(pasta, roteiro, prep)
         if ct.tomadas:
             assert ct.tomadas is not None
             toms = render.planejar_tomadas(durs, imagens, cenas=roteiro["cenas"],
                                            tomadas_teto=ct.tomadas[1])
             print(f"Tomadas: {len(toms)} em {len(imagens)} imagens")
-            mp = render.montar_tomadas(pasta, toms, audio, ass,
-                                      os.path.join(pasta, "short.mp4"), bgm=trilha)
+            funcao = render.montar_tomadas
+            args = (pasta, toms, audio, ass, os.path.join(pasta, "short.mp4"))
+            kwargs = {"bgm": trilha}
         else:
             toms = None
-            mp = render.montar(imagens, audio, ass, os.path.join(pasta, "short.mp4"),
-                               durs=durs, bgm=trilha)
-        # O Buffer nao aceita capa separada: a capa com titulo vai no frame 0 do
-        # proprio video. Do frame 1 em diante a cena 1 fica sem texto queimado.
-        _queimar_capa_no_frame0(pasta, roteiro, mp, prep=prep)
+            funcao = render.montar
+            args = (imagens, audio, ass, os.path.join(pasta, "short.mp4"))
+            kwargs = {"durs": durs, "bgm": trilha}
+        mp = _render_com_capa_frame0(funcao, args, kwargs, pasta=pasta,
+                                     roteiro=roteiro, prep=prep, capa_jpg=capa_jpg)
         return {"mp4": os.path.basename(mp), "tomadas": toms}
 
     rend = rec.executar(pasta, "render", _render) or {}

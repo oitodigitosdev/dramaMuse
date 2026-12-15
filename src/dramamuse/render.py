@@ -25,6 +25,14 @@ ARGS_COR_BT709 = ["-colorspace", "bt709", "-color_primaries", "bt709",
 # Sem +faststart o moov fica depois do mdat. Os dois impedem o playback no chat.
 ARGS_MP4_FINAL = ["-c:a", "aac", "-ar", "48000", "-movflags", "+faststart",
                   *ARGS_COR_BT709]
+# Encode de video da passada final (legenda + capa do frame 0): veryfast/20
+# pesa pouco na qualidade final e evita o 3o re-encode completo do video.
+ARGS_VIDEO_FINAL = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                    "-pix_fmt", "yuv420p"]
+# Encode dos segmentos intermediarios: serão re-encodados na passada final,
+# entao vale o preset mais rapido.
+ARGS_VIDEO_SEGMENTO = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
+                       "-pix_fmt", "yuv420p"]
 # Fade-in curto da trilha: o som entra no frame 0 junto com o gancho (era 1 s).
 FADE_IN_TRILHA_S = 0.15
 # Transicao visual do primeiro plano da cena da reviravolta (OIT-78).
@@ -82,6 +90,32 @@ def _rodar(cmd: list[str]) -> None:
     _executar(cmd, check=True)
 
 
+def _workers_render() -> int:
+    """Numero de ffmpeg de segmento em paralelo; DRAMAMUSE_RENDER_WORKERS ajusta."""
+    bruto = os.getenv("DRAMAMUSE_RENDER_WORKERS")
+    if bruto is None or not bruto.strip():
+        return MAX_WORKERS_RENDER
+    try:
+        valor = int(bruto)
+    except ValueError:
+        return MAX_WORKERS_RENDER
+    return valor if valor >= 1 else MAX_WORKERS_RENDER
+
+
+def _filtro_final(idx_capa: int, ass_path: str) -> str:
+    """Grafo de video da passada final com a capa POR CIMA do ass no frame 0."""
+    from . import capa as capa_mod
+
+    largura, altura = capa_mod.LARGURA, capa_mod.ALTURA
+    return (
+        f"[0:v]ass={ass_path}[leg];"
+        f"[{idx_capa}:v]scale={largura}:{altura}:force_original_aspect_ratio=decrease,"
+        f"pad={largura}:{altura}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+        "format=yuv420p[c];"
+        "[leg][c]overlay=enable='eq(n,0)':format=auto[v]"
+    )
+
+
 def _rodar_segmentos(comandos: list[list[str]]) -> None:
     """Renderiza os segmentos em paralelo (OIT-79), mantendo a ordem da lista.
 
@@ -93,7 +127,7 @@ def _rodar_segmentos(comandos: list[list[str]]) -> None:
         for cmd in comandos:
             _rodar(cmd)
         return
-    trabalhadores = min(MAX_WORKERS_RENDER, len(comandos))
+    trabalhadores = min(_workers_render(), len(comandos))
     with concurrent.futures.ThreadPoolExecutor(max_workers=trabalhadores) as pool:
         futuros = [pool.submit(contextvars.copy_context().run, _rodar, cmd)
                    for cmd in comandos]
@@ -221,7 +255,7 @@ def _grafo_sfx(eventos: list[dict], idx_base: int,
 @_limitar
 def montar(imagens: list[str], audio: str, ass: str, saida: str,
            durs: list[float], bgm: str | None = None,
-           usar_sfx: bool = False) -> str:
+           usar_sfx: bool = False, capa_frame0: str | None = None) -> str:
     assert len(imagens) == len(durs), "uma duracao de fala por imagem"
     segs: list[str] = []
     try:
@@ -245,7 +279,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
             segs.append(seg)
             comandos.append(["ffmpeg", "-y", "-v", "error", "-loop", "1", "-i", img,
                              "-vf", filtro, "-frames:v", str(frames),
-                             "-c:v", "libx264", "-pix_fmt", "yuv420p", seg])
+                             *ARGS_VIDEO_SEGMENTO, seg])
         _rodar_segmentos(comandos)
         lista = f"{saida}.lista.txt"
         with open(lista, "w") as f:
@@ -266,14 +300,27 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                     "-c:a", "aac", "-shortest", f"{saida}.av.mp4"])
         # passada final: legenda + loudnorm (+ SFX opt-in, sempre antes do loudnorm)
         eventos = calcular_eventos_sfx(list(durs)) if _sfx_ligado(usar_sfx) else []
-        entradas_sfx, grafo = _grafo_sfx(eventos, 0, "loudnorm=I=-14:TP=-1.5:LRA=11")
+        loudnorm = "loudnorm=I=-14:TP=-1.5:LRA=11"
+        entradas_sfx, grafo = _grafo_sfx(eventos, 0, loudnorm)
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", f"ass={os.path.abspath(ass)}"]
-        if grafo:
-            comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+                   *entradas_sfx]
+        if capa_frame0:
+            idx_capa = 1 + len(entradas_sfx) // 2
+            comando += ["-i", capa_frame0]
+            video_grafo = _filtro_final(idx_capa, os.path.abspath(ass))
+            if grafo:
+                comando += ["-filter_complex", f"{video_grafo};{grafo}"]
+            else:
+                comando += ["-filter_complex",
+                            f"{video_grafo};[0:a]{loudnorm}[a]"]
+            comando += ["-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-af", "loudnorm=I=-14:TP=-1.5:LRA=11"]
-        r = _executar([*comando, *ARGS_MP4_FINAL, saida],
+            comando += ["-vf", f"ass={os.path.abspath(ass)}"]
+            if grafo:
+                comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+            else:
+                comando += ["-af", loudnorm]
+        r = _executar([*comando, *ARGS_VIDEO_FINAL, *ARGS_MP4_FINAL, saida],
                       capture_output=True, text=True)
         if r.returncode != 0:
             if os.path.exists(saida):
@@ -590,7 +637,8 @@ def _duracoes_por_cena(tomadas: list[dict]) -> list[float]:
 
 @_limitar
 def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida: str,
-                   bgm: str | None = None, usar_sfx: bool = False) -> str:
+                   bgm: str | None = None, usar_sfx: bool = False,
+                   capa_frame0: str | None = None) -> str:
     """Render por tomada (movimento proprio) + narracao + trilha + legenda queimada.
     O video sai com a soma exata dos frames das tomadas; o audio e cortado nessa duracao."""
     total = sum(float(t["duracao_s"]) for t in tomadas)
@@ -610,8 +658,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                              "-vf", _filtro_tomada(str(t["movimento"]), frames,
                                                    com_fade=com_fade,
                                                    camera=str(t.get("camera", "neutra"))),
-                             "-frames:v", str(frames), "-c:v", "libx264",
-                             "-pix_fmt", "yuv420p", seg])
+                             "-frames:v", str(frames), *ARGS_VIDEO_SEGMENTO, seg])
         _rodar_segmentos(comandos)
         lista = f"{saida}.lista.txt"
         with open(lista, "w") as f:
@@ -634,12 +681,24 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
         loudnorm = _loudnorm_medido(f"{saida}.av.mp4")
         entradas_sfx, grafo = _grafo_sfx(eventos, 0, loudnorm)
         comando = ["ffmpeg", "-y", "-v", "error", "-i", f"{saida}.av.mp4",
-                   *entradas_sfx, "-vf", f"ass={os.path.abspath(ass)}"]
-        if grafo:
-            comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+                   *entradas_sfx]
+        if capa_frame0:
+            idx_capa = 1 + len(entradas_sfx) // 2
+            comando += ["-i", capa_frame0]
+            video_grafo = _filtro_final(idx_capa, os.path.abspath(ass))
+            if grafo:
+                comando += ["-filter_complex", f"{video_grafo};{grafo}"]
+            else:
+                comando += ["-filter_complex",
+                            f"{video_grafo};[0:a]{loudnorm}[a]"]
+            comando += ["-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-af", loudnorm]
-        r = _executar([*comando, "-t", lim, *ARGS_MP4_FINAL, saida],
+            comando += ["-vf", f"ass={os.path.abspath(ass)}"]
+            if grafo:
+                comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
+            else:
+                comando += ["-af", loudnorm]
+        r = _executar([*comando, "-t", lim, *ARGS_VIDEO_FINAL, *ARGS_MP4_FINAL, saida],
                       capture_output=True, text=True)
         if r.returncode != 0:
             if os.path.exists(saida):
