@@ -1246,6 +1246,18 @@ def motivo_fallback_remotion(pasta: str) -> str | None:
     return "; ".join(relatorio["motivos"])
 
 
+def _meta_do_roteiro(roteiro: dict) -> tuple[float, float] | None:
+    from .roteiros import registro
+
+    formato = roteiro.get("roteiro_template")
+    if not isinstance(formato, dict):
+        return None
+    try:
+        return registro.obter(formato.get("template")).duracao_s
+    except ValueError:
+        return None  # Episódio histórico fora do catálogo atual.
+
+
 def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
     mp4 = os.path.join(pasta, "short.mp4")
     with open(os.path.join(pasta, "roteiro.json"), encoding="utf-8") as f:
@@ -1362,7 +1374,7 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
             Checagem("faststart", rapido,
                      "moov antes de mdat" if rapido else "moov depois de mdat",
                      "moov antes de mdat"),
-            contrato.checar_duracao(dur),
+            contrato.checar_duracao(dur, meta=_meta_do_roteiro(roteiro)),
             *([Checagem("tomadas_duracao_total", abs(total_tomadas - dur) <= 0.15,
                         f"{total_tomadas:.2f}s tomadas, {dur:.2f}s video",
                         "diferenca ate 0.15s")]

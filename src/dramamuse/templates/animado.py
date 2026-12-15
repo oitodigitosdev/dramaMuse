@@ -288,6 +288,11 @@ def _prompt_usuario(roteiro: dict, *, roleta: bool = False) -> str:
         "Convert the ENGLISH SCRIPT below into the minimal T2 script.\n\n"
         + _regras(piloto=(roteiro.get("roteiro_template") or {}).get("template")
                   not in (None, "espelho"), roleta=roleta)
+        + {"top5": "Create exactly five distinct monster cutouts, one per legend in their spoken order. "
+                    "Include each proper name in nomes. Give each legend its own scene.\n",
+           "duelo": "Create exactly two monster cutouts, one per contender. Include both proper names "
+                    "in nomes. A mounted rider and mount form one cutout, never two separate layers.\n",
+           }.get((roteiro.get("roteiro_template") or {}).get("template"), "")
         + _resumo_da_biblioteca(roteiro)
         + "\nSOLVED EXAMPLE (same shape as `piloto/silbon_minimo.json`, without "
         "the `template` field):\n"
@@ -374,6 +379,12 @@ def _preparar_minimo(dados: dict, roteiro: dict, falas_roteiro: str) -> dict:
             "as falas do mínimo divergem do roteiro EN: a concatenação das "
             "cenas precisa ser exatamente a das falas originais (dividir uma "
             "fala longa em duas cenas é permitido; mudar palavras não)")
+    formato = (roteiro.get("roteiro_template") or {}).get("template")
+    if formato in QUANTIDADE_ELENCO and not _elenco(roteiro, minimo):
+        raise ValueError(
+            f"{formato} requires {QUANTIDADE_ELENCO[formato]} distinct monster cutouts "
+            "in presentes, with spoken proper names in nomes. For top5, introduce "
+            "each monster in a separate scene.")
     return minimo
 
 
@@ -1143,6 +1154,41 @@ def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
     return subs.escrever_srt(frases, str(destino), preagrupadas=True)
 
 
+QUANTIDADE_ELENCO = {"top5": 5, "duelo": 2}
+
+
+def _elenco(roteiro: dict, minimo: dict, props: dict | None = None) -> dict | None:
+    """Ordena as figuras pela primeira cena em que aparecem, sem criar novos assets."""
+    formato = (roteiro.get("roteiro_template") or {}).get("template")
+    quantidade = QUANTIDADE_ELENCO.get(formato)
+    if not quantidade:
+        return None
+    monstros = {a["id"]: a for a in minimo["assets"]
+                if a["papel"] == "monstro" and not a["id"].endswith("_rosto")}
+    texto = " ".join(c["fala"] for c in roteiro["cenas"])
+    figuras = {}
+    for i, cena in enumerate((props if props is not None else minimo)["cenas"]):
+        camadas = (cena["camadas"] if props is not None else
+                   [{"id": chave} for chave in cena.get("presentes", [])])
+        for camada in camadas:
+            chave = camada.get("id")
+            if chave not in monstros or chave in figuras:
+                continue
+            nome = next((n for n in monstros[chave].get("nomes", [])
+                         if isinstance(n, str) and n[:1].isupper() and "_" not in n
+                         and n.lower() not in ("he", "she", "it", "his", "her", "its", "they")
+                         and re.search(r"\b" + re.escape(n) + r"\b", texto)), None)
+            if not nome or len(nome) > 36 or any(
+                    f["nome"].casefold() == nome.casefold() for f in figuras.values()):
+                return None
+            if formato == "top5" and any(f["cena"] == i for f in figuras.values()):
+                return None
+            figuras[chave] = {"nome": nome, "src": camada.get("src"), "cena": i}
+    if len(figuras) != quantidade:
+        return None
+    return {"formato": formato, "figuras": list(figuras.values())}
+
+
 def _montar_kit_piloto(t2: Path, kit: Path) -> None:
     """Copia o kit do repo, as imagens, o mix e as props para o workspace."""
     from .. import remotion_m4
@@ -1301,6 +1347,11 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
         return remotion_m4._tentar_gerar_imagem(
             prompt, destino, aspect, custo=custo_runware, permitir_minimax=False)
 
+    opcoes = {}
+    formato = (roteiro.get("roteiro_template") or {}).get("template")
+    if formato in QUANTIDADE_ELENCO or formato == "pesadelo":
+        from ..roteiros import registro
+        opcoes["duracao_formato"] = registro.obter(formato).duracao_s
     try:
         resultado = PILOTO.executar(
             caminho_minimo,
@@ -1312,7 +1363,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             sfx_dir=str(sfx_licenciado),
             episodio=_slug_do_episodio(pasta_saida),
             gerar_imagem=_imagem_com_custo,
-            custo=custo_runware,
+            custo=custo_runware, **opcoes,
         )
     finally:
         if musica_antes is None:
@@ -1325,7 +1376,15 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     _escrever_legendas(pasta_saida, resultado)
     metricas = _metricas(resultado)
     if resultado.get("props", {}).get(ESTILO):
-        props = json.loads(Path(resultado["props"][ESTILO]).read_text(encoding="utf-8"))
+        caminho_props = Path(resultado["props"][ESTILO])
+        props = json.loads(caminho_props.read_text(encoding="utf-8"))
+        elenco = _elenco(roteiro, minimo, props)
+        if not dry_run and formato in QUANTIDADE_ELENCO and not elenco:
+            raise ValueError(f"{formato}: composição perdeu os recortes da abertura")
+        if elenco:
+            props["elenco"] = elenco
+            caminho_props.write_text(json.dumps(props, ensure_ascii=False, indent=2),
+                                     encoding="utf-8")
         metricas["duracao_s"] = props.get("duracao_s", metricas["duracao_s"])
     fontes_audio = _fontes_audio(t2)
     resultado_t2 = {

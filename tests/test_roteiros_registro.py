@@ -433,3 +433,11 @@ def test_retomada_recusa_sem_sobrescrever(tmp_path, video, versao, gancho):
     with pytest.raises(ValueError):
         registro.escolher(str(tmp_path.parent), str(tmp_path), video)
     assert arquivo.read_text() == original
+
+
+def test_formatos_autorais_cabem_no_limite_de_shorts():
+    from dramamuse.contrato import LIMITE_SHORTS_S
+
+    for formato in registro.CATALOGO:
+        if formato.duracao_s is not None:
+            assert formato.duracao_s[1] <= LIMITE_SHORTS_S, formato.id

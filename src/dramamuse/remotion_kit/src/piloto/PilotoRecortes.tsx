@@ -1,6 +1,7 @@
 import React from "react";
 import { AbsoluteFill, Audio, Freeze, Sequence, staticFile, useVideoConfig } from "remotion";
 import { Cena } from "./Cena";
+import { Elenco } from "./Elenco";
 import { Roleta } from "./Roleta";
 import type { CenaCfg, PilotoProps } from "./types";
 
@@ -35,13 +36,15 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
         if (duracao <= 0) return null;
         // A cena anterior ganha 8 frames extras para misturar no whip.
         const extra = ehWhip(cenas[i + 1]) ? FRAMES_WHIP : 0;
-        const jaRevelada = i === 0 && props.roleta && cena.insercao?.tipo === "ficha";
+        const jaRevelada = i === 0 && (props.roleta || props.elenco) && cena.insercao?.tipo === "ficha";
         return (
           <Sequence key={cena.id ?? i} from={from} durationInFrames={duracao + extra} name={cena.id ?? `cena-${i}`}>
             <Cena cena={jaRevelada ? { ...cena, insercao: null } : cena} estilo={estilo} palavras={props.palavras ?? []} abertura={i === 0} />
           </Sequence>
         );
       })}
+
+      {props.elenco ? <Elenco episodio={props} elenco={props.elenco} /> : null}
 
       {props.roleta ? (
         <Sequence
@@ -63,6 +66,7 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
         >
           <Freeze frame={loopFrame}>
             <Cena cena={{ ...loopCena, transicao: "corte" }} estilo={estilo} palavras={props.palavras ?? []} abertura />
+            {props.elenco ? <Elenco episodio={props} elenco={props.elenco} /> : null}
             {props.roleta ? <Roleta roleta={props.roleta} episodio={props} /> : null}
           </Freeze>
         </Sequence>

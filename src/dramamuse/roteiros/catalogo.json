@@ -79,7 +79,7 @@
     "nome": "R4 Pesadelo Vivido",
     "status": "ativo",
     "versao": 1,
-    "duracao_s": [130, 190],
+    "duracao_s": [130, 179],
     "videos_compativeis": ["animado"],
     "batidas": [
       "0-5s: criatura visivel + In [lugar], [quem] learn(s) one rule: [regra]",

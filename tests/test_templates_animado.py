@@ -803,3 +803,39 @@ def test_piloto_preserva_ponto_de_vista_e_silencio_entre_cenas(tmp_path):
     srt = Path(animado._escrever_legendas(tmp_path, {"props": {"recortes": props}})).read_text()
     assert "00:00:00,000 --> 00:00:03,000" in srt
     assert "00:00:03,400 --> 00:00:06,000" in srt
+
+
+@pytest.mark.parametrize("formato,quantidade", [("top5", 5), ("duelo", 2)])
+def test_elenco_mostra_apenas_nomes_falados_em_ordem_de_entrada(formato, quantidade):
+    nomes = ["Headless Horseman", "Curupira", "Boitatá", "Iara", "Mapinguari"][:quantidade]
+    roteiro = {"roteiro_template": {"template": formato},
+               "cenas": [{"fala": " versus ".join(nomes)}]}
+    assets = [{"id": f"id_{i}", "papel": "monstro", "nomes": ["He", nome]}
+              for i, nome in enumerate(nomes)]
+    minimo = {"assets": assets[::-1]}
+    cenas = [{"camadas": [{"id": a["id"], "src": a["id"] + ".png"}]} for a in assets]
+    props = {"cenas": cenas + cenas}
+    elenco = animado._elenco(roteiro, minimo, props)
+    assert elenco["formato"] == formato
+    assert [f["nome"] for f in elenco["figuras"]] == nomes
+    assert [f["cena"] for f in elenco["figuras"]] == list(range(quantidade))
+    assert animado._elenco(roteiro, minimo, {"cenas": cenas[:-1]}) is None
+    for nome in ("Ghost", "Curupira", "Id_0"):
+        assets[0]["nomes"] = [nome]
+        assert animado._elenco(roteiro, minimo, props) is None
+
+
+def test_duelo_refaz_direcao_incompleta_antes_de_gerar_imagens(monkeypatch):
+    roteiro = _roteiro()
+    roteiro["roteiro_template"] = {"template": "duelo"}
+    respostas = []
+
+    def completar(mensagens):
+        respostas.append(mensagens)
+        return json.dumps(_minimo_para_llm())
+
+    monkeypatch.setattr(llm, "completar", completar)
+    with pytest.raises(recuperacao.Permanente, match="2 distinct monster cutouts"):
+        animado.montar_minimo(roteiro, dry_run=False)
+    assert len(respostas) == 2
+    assert "2 distinct monster cutouts" in respostas[1][-1]["content"]

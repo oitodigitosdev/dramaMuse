@@ -2834,6 +2834,17 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
             f"narração com {decodificado:.2f}s não bate com a soma das falas e pausas "
             f"({calculado_val:.2f}s, tolerância {TOLERANCIA_NARRACAO_S:.1f}s): "
             "a concatenação perdeu fala")
+    # As marcas no cache continuam nas falas originais. Só a faixa concatenada
+    # é ajustada, antes de calcular as marcas absolutas, efeitos e movimentos.
+    alvo = template.get("janela_narracao_s")
+    if alvo and not dry_run and not alvo[0] <= total <= alvo[1]:
+        fator = total / min(max(total, alvo[0] + 0.25), alvo[1] - 0.25)
+        if not ATEMPO_MIN <= fator <= ATEMPO_MAX:
+            raise ValueError(f"narração de {total:.2f}s exige ajuste de ritmo excessivo")
+        _aplicar_atempo(final, fator)
+        total = _duracao(final)
+        if not alvo[0] <= total <= alvo[1]:
+            raise ValueError(f"narração ajustada de {total:.2f}s fora da janela {alvo}")
     escala = total / calculado if calculado > 0 else 1.0
     bounds = [0.0]
     for i, dur in enumerate(durs):
@@ -5986,6 +5997,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              sfx_dir: str | Path | None = None,
              qa_aviso: bool = False, qa_frames: int = 0, *,
              episodio: str | None = None,
+             duracao_formato: tuple[float, float] | None = None,
              gerar_imagem: Callable[[str, Path, str], bool] | None = None,
              juiz_estilo=None, custo: dict | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
@@ -6023,13 +6035,17 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     print(f"roteiro: {roteiro.get('titulo', '')!r} "
           f"({len(roteiro['assets'])} assets, {len(roteiro['cenas'])} cenas)", flush=True)
 
-    narracao = preparar_narracao(roteiro, saida, dry_run, template)
     fim_cfg = template.get("fim") or {}
     cauda_s = 0.0
     if minimo:
         # Fala → 0,4 s de caveira + escuro → loop exato no 1º quadro do gancho.
         cauda_s = (float(fim_cfg.get("caveira_s", 0.4))
                    + float(fim_cfg.get("loop_s", 0.4)))
+    if duracao_formato is not None:
+        minimo_s, maximo_s = duracao_formato
+        template = {**template, "janela_narracao_s": (
+            minimo_s - cauda_s, maximo_s - cauda_s - 1 / FPS)}
+    narracao = preparar_narracao(roteiro, saida, dry_run, template)
     mix = preparar_mix(roteiro, narracao, saida, sfx_dir=sfx_dir,
                        template=template, cauda_s=cauda_s)
     narracao["audio"] = mix["audio"]

@@ -2468,3 +2468,28 @@ def test_retomada_com_fallback_completo_nao_repete_espera_429(monkeypatch, tmp_p
     roteiro["cenas"][1]["fala"] = "Different words."
     piloto.preparar_narracao(roteiro, destino, False, TEMPLATE_GEMINI)
     assert chamadas[0][0] == "gemini"
+
+
+def test_ajuste_da_janela_preserva_cache_e_sincronia(monkeypatch, tmp_path):
+    chamadas = []
+
+    def sintetizar(fala, destino, voz, template, *, orcamento=None):
+        chamadas.append(fala)
+        piloto._silencio_mp3(destino, 10.0)
+        return piloto.distribuir_palavras(fala, 10.0), 10.0, 10.0
+
+    monkeypatch.setattr(piloto, "_sintetizar_cena", sintetizar)
+    roteiro = {"cenas": [{"id": "s01", "fala": "one two three"}]}
+
+    def gerar(janela):
+        return piloto.preparar_narracao(
+            roteiro, tmp_path, False, {**TEMPLATE_GEMINI, "janela_narracao_s": janela})
+
+    for janela in [(8, 9.5), (10.5, 12), (8, 9.5)]:
+        n = gerar(janela)
+        assert janela[0] <= n["duracao_s"] <= janela[1]
+        assert n["palavras"][-1]["fim"] == pytest.approx(n["duracao_s"], abs=0.05)
+        assert n["cenas"][0]["fim"] == n["duracao_s"]
+    with pytest.raises(ValueError, match="ritmo excessivo"):
+        gerar((4, 6))
+    assert chamadas == ["one two three"]

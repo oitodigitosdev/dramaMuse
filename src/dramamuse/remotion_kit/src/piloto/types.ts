@@ -234,6 +234,10 @@ export type PilotoProps = {
   cenas: CenaCfg[];
   /** T5 Roleta: abertura animada que sorteia e revela a criatura da noite. */
   roleta?: RoletaCfg;
+  elenco?: {
+    formato: "top5" | "duelo";
+    figuras: {nome: string; src: string; cena: number}[];
+  };
   /** Loop final: a cena e o quadro que fecham o vídeo (igual ao 1º quadro). */
   loop?: { cena: string; frame: number };
 };

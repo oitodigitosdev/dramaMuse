@@ -208,7 +208,7 @@ class Contrato:
         necessario = max(pelo_alvo, pelo_teto) + cortes_gancho
         return minimo, max(teto, necessario)
 
-    def checar_duracao(self, segundos: float) -> Checagem:
+    def checar_duracao(self, segundos: float, *, meta: tuple[float, float] | None = None) -> Checagem:
         """Mede sempre; a meta flexivel nao reprova uma historia aprovada."""
         import math
         lo, hi = self.duracao_s
@@ -216,8 +216,10 @@ class Contrato:
         if self.regras.sem_meta:
             return Checagem("duracao", valida and segundos <= hi, f"{segundos:.1f}s",
                             f"sem meta de duracao; no maximo {hi:g}s")
-        dentro = lo <= segundos <= hi
         flexivel = self.regras.duracao_flexivel
+        if flexivel and meta:
+            lo, hi = meta
+        dentro = lo <= segundos <= hi
         esperado = (f"meta orientativa {lo:g}-{hi:g}s; preservar coerencia e voz natural"
                     if flexivel else f"{lo:g} a {hi:g}s")
         valor = f"{segundos:.1f}s"
