@@ -3,7 +3,11 @@
 Os audios dos testes sao sinteticos, gerados com ffmpeg; nenhuma chamada de
 rede acontece aqui.
 """
+import contextvars
 import subprocess
+import threading
+
+import pytest
 
 from dramamuse import tts, verificar
 
@@ -139,3 +143,99 @@ def test_gemini_cena_alinhia_pelas_ilhas_medidas(tmp_path, monkeypatch):
 
     assert len(marcas) == 6
     assert any(b["start_ms"] - a["end_ms"] >= 400 for a, b in zip(marcas, marcas[1:], strict=False))
+
+
+def test_coletar_paralelo_preserva_ordem_e_tempos(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_TTS_WORKERS", raising=False)
+    falas = ["um dois", "tres quatro", "cinco seis"]
+    barreira = threading.Barrier(len(falas), timeout=5)
+    contexto = contextvars.ContextVar("teste_tts_contexto", default=None)
+    contexto.set("preservado")
+
+    def sintetizar_um(i, fala, destino):
+        assert contexto.get() == "preservado"
+        barreira.wait()  # so passa se as cenas rodarem ao mesmo tempo
+        dur = float(i)
+        palavras = [{"word": p, "start_ms": k * 100, "end_ms": (k + 1) * 100}
+                    for k, p in enumerate(fala.split())]
+        return [{"inicio": 0.0, "fim": dur, "palavras": palavras,
+                 "origem_tempos": "teste"}], dur
+
+    partes, marcas, sentencas, durs = tts._coletar(
+        falas, str(tmp_path),
+        lambda i, _f: str(tmp_path / f"fala-{i:02d}.mp3"),
+        sintetizar_um)
+
+    assert partes == [str(tmp_path / f"fala-{i:02d}.mp3") for i in range(1, 4)]
+    assert durs == [1.0, 2.0, 3.0]
+    assert [s["inicio"] for s in sentencas] == [0.0, 1.0, 3.0]
+    assert [s["fim"] for s in sentencas] == [1.0, 3.0, 6.0]
+    assert [m["word"] for m in marcas] == [
+        "um", "dois", "tres", "quatro", "cinco", "seis"]
+    assert [m["start_ms"] for m in marcas] == [0, 100, 1000, 1100, 3000, 3100]
+    assert [m["end_ms"] for m in marcas] == [100, 200, 1100, 1200, 3100, 3200]
+
+
+def test_coletar_uma_fala_executa_sem_pool(tmp_path, monkeypatch):
+    def proibido(*args, **kwargs):
+        raise AssertionError("nao deveria criar ThreadPoolExecutor para 1 fala")
+
+    monkeypatch.setattr(tts, "ThreadPoolExecutor", proibido)
+
+    def sintetizar_um(i, fala, destino):
+        return [{"inicio": 0.0, "fim": 0.5,
+                 "palavras": [{"word": "ola", "start_ms": 0, "end_ms": 500}]}], 0.5
+
+    partes, marcas, sentencas, durs = tts._coletar(
+        ["ola"], str(tmp_path),
+        lambda i, _f: str(tmp_path / f"fala-{i:02d}.mp3"),
+        sintetizar_um)
+
+    assert partes == [str(tmp_path / "fala-01.mp3")]
+    assert durs == [0.5]
+    assert len(marcas) == 1 and len(sentencas) == 1
+
+
+def test_sintetizar_gemini_limita_retries_sob_concorrencia(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_TTS_WORKERS", raising=False)
+    monkeypatch.setattr(tts.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(tts, "_concatenar", lambda partes, pasta: "narracao.mp3")
+    falas = ["a", "b", "c", "d"]
+    chamadas = {i: 0 for i in range(1, len(falas) + 1)}
+    trava = threading.Lock()
+    primeira_rodada = threading.Barrier(len(falas), timeout=5)
+
+    def cena_com_falha(cena, dest, voz=None, primeira=True):
+        with trava:
+            chamadas[cena.id] += 1
+            n = chamadas[cena.id]
+        if n == 1:
+            primeira_rodada.wait()
+        raise RuntimeError("falha simulada")
+
+    monkeypatch.setattr(tts, "_gemini_cena", cena_com_falha)
+
+    with pytest.raises(RuntimeError, match="falha simulada"):
+        tts._sintetizar_gemini(falas, str(tmp_path), None)
+
+    assert sum(1 for n in chamadas.values() if n >= 2) == tts.RETRIES_CENA_MAX
+    assert all(n <= 2 for n in chamadas.values())
+    assert sum(chamadas.values()) == len(falas) + tts.RETRIES_CENA_MAX
+
+
+def test_sintetizar_gemini_orcamento_nao_consome_retry(tmp_path, monkeypatch):
+    monkeypatch.setattr(tts.time, "sleep", lambda *_a: (_ for _ in ()).throw(
+        AssertionError("nao deveria esperar para repetir")))
+    monkeypatch.setattr(tts, "_concatenar", lambda partes, pasta: "narracao.mp3")
+    chamadas = []
+
+    def cena_sem_orcamento(cena, dest, voz=None, primeira=True):
+        chamadas.append(cena.id)
+        raise tts.OrcamentoEsgotado("sem saldo")
+
+    monkeypatch.setattr(tts, "_gemini_cena", cena_sem_orcamento)
+
+    with pytest.raises(tts.OrcamentoEsgotado):
+        tts._sintetizar_gemini(["unica"], str(tmp_path), None)
+
+    assert chamadas == [1]

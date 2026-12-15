@@ -10,12 +10,16 @@ sem audio do edge-tts so o dry-run segue (com silencio estimado).
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
+import contextvars
 import glob
 import os
 import re
 import subprocess
+import threading
 import time
 import tempfile
+from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -40,6 +44,50 @@ RITMO_PCT = 10  # ritmo agil de short; voz grave preservada
 SEGUNDOS_POR_PALAVRA = 0.365  # medido: 2,74 palavras/s nos episodios reais (silencio do dry-run)
 RETRIES_CENA_MAX = 2  # retries de cena do Gemini por episodio (teto P16)
 PAUSA_RETRY_S = 1.5
+TTS_WORKERS_PADRAO = 4
+
+# Duracoes ja medidas por ffprobe, indexadas pelo estado do arquivo. O cache
+# evita repetir o probe no mesmo arquivo, mas invalida assim que ele muda.
+_MEDICOES: dict[tuple[str, int, int, int], float] = {}
+_MEDICOES_LOCK = threading.Lock()
+
+
+def _chave_arquivo(caminho: str) -> tuple[str, int, int, int] | None:
+    try:
+        st = os.stat(caminho)
+    except OSError:
+        return None
+    return (os.path.abspath(caminho), st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _registrar_duracao(caminho: str, dur: float) -> None:
+    chave = _chave_arquivo(caminho)
+    if chave is None:
+        return
+    with _MEDICOES_LOCK:
+        if len(_MEDICOES) > 64:
+            _MEDICOES.clear()
+        _MEDICOES[chave] = dur
+
+
+def _duracao_medida(caminho: str) -> float | None:
+    chave = _chave_arquivo(caminho)
+    if chave is None:
+        return None
+    with _MEDICOES_LOCK:
+        return _MEDICOES.get(chave)
+
+
+def _tts_workers(total: int) -> int:
+    bruto = os.getenv("DRAMAMUSE_TTS_WORKERS")
+    if bruto is not None:
+        try:
+            configurado = int(bruto.strip())
+        except ValueError:
+            configurado = 0
+        if configurado > 0:
+            return max(1, min(configurado, total))
+    return max(1, min(TTS_WORKERS_PADRAO, total))
 
 # OIT-73: cadencia do fallback edge por estilo de voz. O PT nao usa estilo por
 # cena; o EN usa quando o Gemini cai para o edge no episodio inteiro.
@@ -235,26 +283,19 @@ def _formato_audio(caminho: str) -> str:
     return r.stdout.strip().lower()
 
 
-def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
-                           fim_max_s: float = 1.5,
-                           margem_s: float = 0.06, *,
-                           inicio: bool = True) -> tuple[float, float]:
-    """Tira o silencio das duas bordas, mantendo `margem_s` para nao cortar
-    consoante. Devolve `(corte_ini_s, corte_fim_s)`; `(0, 0)` quando nao ha o
-    que cortar, o arquivo nao tem audio valido ou sobraria menos de 0,25 s.
-
-    `inicio=False` corta so a borda final: a pausa antes da cena continua no
-    audio (OIT-69), enquanto o silencio morto do fim sai do mesmo jeito.
-
-    O corte e refeito no proprio arquivo (mp3 com libmp3lame; wav com pcm).
-    """
+def _cortar_silencio_bordas_medindo(
+        caminho_mp3: str, inicio_max_s: float = 1.5, fim_max_s: float = 1.5,
+        margem_s: float = 0.06, *, inicio: bool = True
+) -> tuple[tuple[float, float], float]:
+    """Como `cortar_silencio_bordas`, devolvendo tambem a duracao final do arquivo."""
     dur = duracao_s(caminho_mp3)
     try:
         silencios = _silencios(caminho_mp3)
     except Exception as e:  # noqa: BLE001 - audio original continua valido
         print(f"Aviso: nao medi o silencio de bordas de {os.path.basename(caminho_mp3)} "
               f"({type(e).__name__}); fala mantida como veio", flush=True)
-        return (0.0, 0.0)
+        _registrar_duracao(caminho_mp3, dur)
+        return (0.0, 0.0), dur
     corte_ini = corte_fim = 0.0
     if silencios:
         if inicio:
@@ -265,7 +306,11 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
         if dur - fim <= 0.08:
             corte_fim = min(max(0.0, dur - ini - margem_s), max(0.0, fim_max_s))
     if dur - corte_ini - corte_fim < 0.25:
-        return (0.0, 0.0)
+        _registrar_duracao(caminho_mp3, dur)
+        return (0.0, 0.0), dur
+    if corte_ini == 0.0 and corte_fim == 0.0:
+        _registrar_duracao(caminho_mp3, dur)
+        return (0.0, 0.0), dur
     base, ext = os.path.splitext(caminho_mp3)
     tmp = f"{base}.bordas{ext}"
     fim_abs = dur - corte_fim
@@ -283,7 +328,8 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
                        check=True, capture_output=True, timeout=120)
         if os.path.getsize(tmp) == 0:
             raise RuntimeError("corte vazio")
-        if duracao_s(tmp) <= 0:
+        dur_final = duracao_s(tmp)
+        if dur_final <= 0:
             raise RuntimeError("corte sem audio")
         os.replace(tmp, caminho_mp3)
     except Exception as e:  # noqa: BLE001 - audio original continua valido
@@ -291,8 +337,28 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
               f"({type(e).__name__}); fala mantida como veio", flush=True)
         if os.path.exists(tmp):
             os.remove(tmp)
-        return (0.0, 0.0)
-    return (round(corte_ini, 3), round(corte_fim, 3))
+        _registrar_duracao(caminho_mp3, dur)
+        return (0.0, 0.0), dur
+    _registrar_duracao(caminho_mp3, dur_final)
+    return (round(corte_ini, 3), round(corte_fim, 3)), dur_final
+
+
+def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
+                           fim_max_s: float = 1.5,
+                           margem_s: float = 0.06, *,
+                           inicio: bool = True) -> tuple[float, float]:
+    """Tira o silencio das duas bordas, mantendo `margem_s` para nao cortar
+    consoante. Devolve `(corte_ini_s, corte_fim_s)`; `(0, 0)` quando nao ha o
+    que cortar, o arquivo nao tem audio valido ou sobraria menos de 0,25 s.
+
+    `inicio=False` corta so a borda final: a pausa antes da cena continua no
+    audio (OIT-69), enquanto o silencio morto do fim sai do mesmo jeito.
+
+    O corte e refeito no proprio arquivo (mp3 com libmp3lame; wav com pcm).
+    """
+    corte, _dur = _cortar_silencio_bordas_medindo(
+        caminho_mp3, inicio_max_s, fim_max_s, margem_s, inicio=inicio)
+    return corte
 
 
 def _deslocar_marcas(marcas: list[dict], corte_ini_s: float,
@@ -333,20 +399,17 @@ def _deslocar_sentencas(sentencas: list[dict], corte_ini_s: float,
     return saida
 
 
-def detectar_ilhas_fala(caminho_audio: str, inicio_ms: int,
-                        fim_ms: int) -> list[tuple[int, int]]:
-    """Ilhas de fala (ms, no mesmo eixo de `inicio_ms`) entre as pausas internas.
-
-    Sem pausa detectavel, arquivo ilegivel ou janela vazia, devolve a janela
-    inteira como uma unica ilha.
-    """
+def _detectar_ilhas_fala(caminho_audio: str, inicio_ms: int,
+                         fim_ms: int, dur_s: float | None = None
+                         ) -> list[tuple[int, int]]:
     janela = max(0, int(fim_ms) - int(inicio_ms))
     base = [(int(inicio_ms), int(fim_ms))]
     if janela <= 0:
         return base
     try:
         silencios = _silencios(caminho_audio, ruido_db=-35.0, minimo_s=0.08)
-        dur_arquivo_ms = int(round(duracao_s(caminho_audio) * 1000))
+        dur = dur_s if dur_s is not None else duracao_s(caminho_audio)
+        dur_arquivo_ms = int(round(dur * 1000))
     except Exception:  # noqa: BLE001 - sem medida, a janela inteira e fala
         return base
     janela_efetiva = min(janela, max(0, dur_arquivo_ms - int(inicio_ms)))
@@ -369,6 +432,16 @@ def detectar_ilhas_fala(caminho_audio: str, inicio_ms: int,
     if janela_efetiva - cursor >= 40:
         ilhas.append((int(inicio_ms) + cursor, int(inicio_ms) + janela_efetiva))
     return ilhas or base
+
+
+def detectar_ilhas_fala(caminho_audio: str, inicio_ms: int,
+                        fim_ms: int) -> list[tuple[int, int]]:
+    """Ilhas de fala (ms, no mesmo eixo de `inicio_ms`) entre as pausas internas.
+
+    Sem pausa detectavel, arquivo ilegivel ou janela vazia, devolve a janela
+    inteira como uma unica ilha.
+    """
+    return _detectar_ilhas_fala(caminho_audio, inicio_ms, fim_ms)
 
 
 _PONTUACAO_FIM = re.compile(r"[.,!?:;—]$")
@@ -491,12 +564,49 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
         list[str], list[dict], list[dict], list[float]]:
     """Renderiza as falas na ordem, acumulando marcas, sentencas e duracoes.
     `destino_de(i, fala)` da o arquivo de cada cena e `sintetizar_um(i, fala, destino)`
-    devolve (sentencas locais em segundos, duracao)."""
+    devolve (sentencas locais em segundos, duracao). A sintese das cenas roda em
+    paralelo (quando ha mais de uma), mas a montagem final segue a ordem 1..N."""
+    tarefas = [(i, fala, destino_de(i, fala)) for i, fala in enumerate(falas, 1)]
+
+    def _tarefa(i: int, fala: str, dest: str):
+        return sintetizar_um(i, fala, dest)
+
+    resultados: list[tuple[list[dict], float]] = []
+    if len(tarefas) <= 1:
+        resultados = [_tarefa(*t) for t in tarefas]
+    else:
+        executor = ThreadPoolExecutor(
+            max_workers=_tts_workers(len(tarefas)), thread_name_prefix="tts")
+        futuros = []
+        try:
+            for i, fala, dest in tarefas:
+                ctx = contextvars.copy_context()
+                futuros.append(executor.submit(ctx.run, _tarefa, i, fala, dest))
+            pendentes: set[concurrent.futures.Future] = set(futuros)
+            while pendentes:
+                prontos, pendentes = wait(pendentes, return_when=FIRST_EXCEPTION)
+                erros = []
+                for f in prontos:
+                    if f.cancelled():
+                        continue
+                    exc = f.exception()
+                    if exc is not None:
+                        erros.append(exc)
+                if erros:
+                    for f in futuros:
+                        f.cancel()
+                    for erro in erros:
+                        if isinstance(erro, OrcamentoEsgotado):
+                            raise erro
+                    raise erros[0]
+            resultados = [f.result() for f in futuros]
+        finally:
+            executor.shutdown(wait=True, cancel_futures=True)
+
     partes, marcas, sentencas, durs = [], [], [], []
     t_acum = 0.0
-    for i, fala in enumerate(falas, 1):
-        dest = destino_de(i, fala)
-        sents, dur = sintetizar_um(i, fala, dest)
+    for (i, fala, dest), resultado in zip(tarefas, resultados, strict=True):
+        sents, dur = resultado
         for s in sents:
             sentencas.append({"inicio": s["inicio"] + t_acum, "fim": s["fim"] + t_acum,
                               "origem_tempos": s.get("origem_tempos", "unknown"),
@@ -591,6 +701,20 @@ def narrar_cena(c: Cena, destino_mp3: str, max_tentativas: int = 3) -> list[dict
     return [p for s in sentencas for p in s["palavras"]]
 
 
+def _gemini_cena_medida(c: Cena, destino_mp3: str, voz: str | None = None,
+                        primeira: bool = True) -> tuple[list[dict], float]:
+    fala = str(_campo(c, "fala", "") or "")
+    estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
+    if voz:
+        tts_gemini.sintetizar(fala, destino_mp3, estilo, voz=voz)
+    else:
+        tts_gemini.sintetizar(fala, destino_mp3, estilo)
+    _corte, dur = _cortar_silencio_bordas_medindo(destino_mp3, inicio=primeira)
+    dur_ms = int(round(dur * 1000))
+    ilhas = _detectar_ilhas_fala(destino_mp3, 0, dur_ms, dur_s=dur)
+    return distribuir_palavras_acustico(fala, 0, dur_ms, ilhas=ilhas), dur
+
+
 def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
                  primeira: bool = True) -> list[dict]:
     """Sintetiza uma cena no Gemini, corta as bordas e alinha as palavras pelas
@@ -598,16 +722,8 @@ def _gemini_cena(c: Cena, destino_mp3: str, voz: str | None = None,
     personagem; sem ela a chamada continua identica a de antes. `primeira`
     liga o corte da borda inicial: so a fala que abre o episodio perde o
     silencio da frente, as outras mantem a pausa entre cenas (OIT-69)."""
-    fala = str(_campo(c, "fala", "") or "")
-    estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
-    if voz:
-        tts_gemini.sintetizar(fala, destino_mp3, estilo, voz=voz)
-    else:
-        tts_gemini.sintetizar(fala, destino_mp3, estilo)
-    cortar_silencio_bordas(destino_mp3, inicio=primeira)
-    dur = duracao_s(destino_mp3)
-    return distribuir_palavras_acustico(fala, 0, int(round(dur * 1000)),
-                                        caminho_audio=destino_mp3)
+    marcas, _dur = _gemini_cena_medida(c, destino_mp3, voz=voz, primeira=primeira)
+    return marcas
 
 
 def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
@@ -618,6 +734,7 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
     episodio inteiro cai no fallback edge. `vozes` = `voz_personagem` por cena:
     resolve para a voz Gemini do personagem (ou a padrao, quando ausente)."""
     retries = 0
+    retries_lock = threading.Lock()
 
     def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
         nonlocal retries
@@ -629,16 +746,24 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         except OrcamentoEsgotado:
             raise
         except Exception as e:
-            if retries >= RETRIES_CENA_MAX:
+            with retries_lock:
+                pode_repetir = retries < RETRIES_CENA_MAX
+                if pode_repetir:
+                    retries += 1
+            if not pode_repetir:
                 raise
-            retries += 1
             print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
             time.sleep(PAUSA_RETRY_S)
             marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
-        if i == 1:
-            cortar_silencio_inicial(dest)  # 1a fala no frame 0 (<= 0,3 s)
-        dur = duracao_audio(dest)
+        if i == 1 and cortar_silencio_inicial(dest):  # 1a fala no frame 0 (<= 0,3 s)
+            dur = duracao_audio(dest)
+            _registrar_duracao(dest, dur)
+        else:
+            dur = _duracao_medida(dest)
+            if dur is None:
+                dur = duracao_audio(dest)
+                _registrar_duracao(dest, dur)
         return [{"inicio": 0.0, "fim": dur, "palavras": marcas,
                  "origem_tempos": "estimated_acoustic_distribution"}], dur
 
