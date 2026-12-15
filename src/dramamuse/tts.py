@@ -750,6 +750,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
 
     def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
         nonlocal retries
+        if orcamento_esgotado.is_set():
+            raise OrcamentoEsgotado("orcamento de TTS Gemini ja esgotado no episodio")
         estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
         voz_cena = voz_de_personagem(vozes[i - 1]) if vozes and i - 1 < len(vozes) else None
         cena = Cena(id=i, fala=fala, estilo_voz=estilo)

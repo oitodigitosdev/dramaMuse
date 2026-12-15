@@ -315,11 +315,14 @@ def test_sintetizar_gemini_orcamento_no_retry_impede_outra_cena_de_repetir(tmp_p
     chamadas = {1: 0, 2: 0}
     trava = threading.Lock()
     retry_orcamento = threading.Event()
+    barreira = threading.Barrier(len(falas), timeout=5)
 
     def cena(cena, dest, voz=None, primeira=True):
         with trava:
             chamadas[cena.id] += 1
             n = chamadas[cena.id]
+        if n == 1:
+            barreira.wait()
         if cena.id == 1 and n == 1:
             raise RuntimeError("falha comum")
         if cena.id == 1:
@@ -335,3 +338,34 @@ def test_sintetizar_gemini_orcamento_no_retry_impede_outra_cena_de_repetir(tmp_p
         tts._sintetizar_gemini(falas, str(tmp_path), None)
 
     assert chamadas == {1: 2, 2: 1}
+
+
+def test_sintetizar_gemini_um_worker_nao_inicia_cena_apos_orcamento(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAMAMUSE_TTS_WORKERS", "1")
+    monkeypatch.setattr(tts.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(tts, "_concatenar", lambda partes, pasta: "narracao.mp3")
+    chamadas = []
+    trava = threading.Lock()
+    real_wait = tts.wait
+
+    def wait_espiao(fs, **kw):
+        prontos, pendentes = real_wait(fs, **kw)
+        if (kw.get("return_when") is tts.FIRST_EXCEPTION
+                and any(not f.cancelled() and f.exception() is not None for f in prontos)):
+            # deixa o worker puxar a proxima cena do pool antes do cancelamento
+            threading.Event().wait(0.05)
+        return prontos, pendentes
+
+    monkeypatch.setattr(tts, "wait", wait_espiao)
+
+    def cena_sem_orcamento(cena, dest, voz=None, primeira=True):
+        with trava:
+            chamadas.append(cena.id)
+        raise tts.OrcamentoEsgotado("sem saldo")
+
+    monkeypatch.setattr(tts, "_gemini_cena", cena_sem_orcamento)
+
+    with pytest.raises(tts.OrcamentoEsgotado):
+        tts._sintetizar_gemini(["a", "b", "c"], str(tmp_path), None)
+
+    assert chamadas == [1]
