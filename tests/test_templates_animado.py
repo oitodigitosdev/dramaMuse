@@ -857,3 +857,13 @@ def test_elenco_cabe_no_plano_geral_e_foco_acompanha_criatura(aspectos):
     assert all(0.05 <= esq < direita <= 0.95 for esq, direita in caixas)
     assert all(a[1] < b[0] for a, b in zip(caixas, caixas[1:]))
     assert {plano["alvo"] for plano in cena["planos"]} == {None, *(f["id"] for f in figuras)}
+
+
+def test_top5_separa_pistas_do_rosto_na_abertura():
+    cena = {"camadas": [{"src": "boots.png", "id": "boots", "aspecto": 1.3},
+                        {"src": "paper.png", "id": "paper", "aspecto": 0.9}],
+            "mascote": {"altura": 0.32, "y": 0.9}, "planos": [{"ini": 0}, {"ini": 3}]}
+    animado._enquadrar_elenco({"cenas": [cena]}, {"formato": "top5", "figuras": []})
+    m = cena["mascote"]
+    assert all(p["y"] < m["y"] - m["altura"] for p in cena["camadas"])
+    assert cena["planos"][1]["alvo"] == "boots"

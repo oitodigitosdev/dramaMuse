@@ -59,7 +59,10 @@ def test_prompt_sempre_leva_o_negativo():
     roteiro = piloto.carregar_roteiro(ROTEIRO)
     for asset in roteiro["assets"]:
         prompt = piloto.prompt_do_asset(asset)
-        if asset.get("papel") == "animal":
+        if asset["tipo"] == "fundo" or asset.get("papel") == "objeto":
+            assert "no humans" in prompt and "fully clothed" not in prompt
+            assert "no text" in prompt and "no nudity" in prompt
+        elif asset.get("papel") == "animal":
             assert "no humans" in prompt and "fully clothed" not in prompt
             assert "no text" in prompt and "big head" not in prompt
         else:
@@ -1986,6 +1989,7 @@ def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
               "sujeito": "a small burlap sack"}
     prompt_objeto = piloto.prompt_do_asset(objeto)
     assert prompt_objeto.startswith(piloto.PREFIXO_RECORTE_OBJETO)
+    assert "fully clothed" not in prompt_objeto and "no humans" in prompt_objeto
     assert "thick uniform black outline" in prompt_objeto
     assert "flat fill colors" in prompt_objeto
 

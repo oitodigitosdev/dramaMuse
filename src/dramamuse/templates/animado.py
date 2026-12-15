@@ -1195,10 +1195,21 @@ def _enquadrar_elenco(props: dict, elenco: dict) -> None:
     for cena in props["cenas"]:
         figuras = sorted((c for c in cena["camadas"] if c["src"] in ordem),
                          key=lambda c: ordem[c["src"]])
+        if not figuras and elenco.get("formato") == "top5":
+            # Abertura e fecho mostram as pistas sem cobrir o narrador.
+            pistas = [c for c in cena["camadas"] if not c.get("deitado")]
+            for i, pista in enumerate(pistas):
+                x = (i + 0.5) / len(pistas)
+                largura = 0.82 / len(pistas)
+                aspecto = max(0.1, pista.get("aspecto") or 1)
+                altura = min(0.37, largura * 1080 / (1920 * aspecto))
+                pista.update(x=x, y=0.55, altura=round(altura, 4))
+            figuras = pistas
         if not figuras:
             continue
+        adversarios = figuras[0]["src"] in ordem
         dupla = len(figuras) == 2
-        for i, figura in enumerate(figuras):
+        for i, figura in enumerate(figuras if adversarios else []):
             x = (0.27 if i == 0 else 0.73) if dupla else 0.5
             largura = 0.41 if dupla else 0.76
             aspecto = max(0.1, figura.get("aspecto") or 1)
@@ -1209,11 +1220,11 @@ def _enquadrar_elenco(props: dict, elenco: dict) -> None:
         if mascote:
             mascote.update(x=0.23, y=0.87, altura=0.25)
         for c in cena["camadas"]:
-            if c.get("papel") in ("animal", "personagem"):
+            if adversarios and c.get("papel") in ("animal", "personagem"):
                 c.update(x=0.38, y=0.83, altura=0.23)
         for i, plano in enumerate(cena.get("planos", [])):
             alvo = next((c for c in cena["camadas"] if c["id"] == plano.get("alvo")), None)
-            if alvo and alvo.get("papel") == "objeto":
+            if adversarios and alvo and alvo.get("papel") == "objeto":
                 continue
             visiveis = [f for f in figuras if (f.get("aparece_em") or 0) <= plano["ini"]]
             if i % 2 == 0 or not visiveis:

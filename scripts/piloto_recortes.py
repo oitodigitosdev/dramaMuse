@@ -3620,7 +3620,9 @@ def prompt_do_asset(asset: dict, pose: str | None = None,
     if reforco:
         sujeito = f"{sujeito}, {reforco.strip()}"
     negativo = NEGATIVO
-    if asset.get("papel") == "animal":
+    if asset["tipo"] == "fundo" or asset.get("papel") == "objeto":
+        negativo = negativo.replace("fully clothed", "no humans, no human silhouettes")
+    elif asset.get("papel") == "animal":
         negativo = negativo.replace("fully clothed", "no humans, no clothing")
     return f"{prefixo}, {sujeito}, {negativo}"
 
