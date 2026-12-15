@@ -1189,6 +1189,49 @@ def _elenco(roteiro: dict, minimo: dict, props: dict | None = None) -> dict | No
     return {"formato": formato, "figuras": list(figuras.values())}
 
 
+def _enquadrar_elenco(props: dict, elenco: dict) -> None:
+    """Reserva espaço para cada competidor e recalcula o foco dos planos."""
+    ordem = {f["src"]: i for i, f in enumerate(elenco["figuras"])}
+    for cena in props["cenas"]:
+        figuras = sorted((c for c in cena["camadas"] if c["src"] in ordem),
+                         key=lambda c: ordem[c["src"]])
+        if not figuras:
+            continue
+        dupla = len(figuras) == 2
+        for i, figura in enumerate(figuras):
+            x = (0.27 if i == 0 else 0.73) if dupla else 0.5
+            largura = 0.41 if dupla else 0.76
+            aspecto = max(0.1, figura.get("aspecto") or 1)
+            altura = min(0.41 if dupla else 0.46, largura * 1080 / (1920 * aspecto))
+            figura.update(x=x, y=0.61, altura=round(altura, 4), silhueta=False,
+                          plano="meio", anim="respira", entrada="surge", z=-1)
+        mascote = cena.get("mascote")
+        if mascote:
+            mascote.update(x=0.23, y=0.87, altura=0.25)
+        for c in cena["camadas"]:
+            if c.get("papel") in ("animal", "personagem"):
+                c.update(x=0.38, y=0.83, altura=0.23)
+        for i, plano in enumerate(cena.get("planos", [])):
+            alvo = next((c for c in cena["camadas"] if c["id"] == plano.get("alvo")), None)
+            if alvo and alvo.get("papel") == "objeto":
+                continue
+            visiveis = [f for f in figuras if (f.get("aparece_em") or 0) <= plano["ini"]]
+            if i % 2 == 0 or not visiveis:
+                foco, zoom = None, 1.02
+            else:
+                foco = alvo if alvo in visiveis else visiveis[(i // 2) % len(visiveis)]
+                zoom = 1.75 if dupla else 1.21
+            x = foco["x"] if foco else 0.5
+            y = foco["y"] - 0.52 * foco["altura"] if foco else 0.4
+            margem = 0.5 / zoom
+            x = min(1 - margem, max(margem, x))
+            plano.update(alvo=foco["id"] if foco else None,
+                         enquadramento="medio" if foco else "geral",
+                         mov="push_in", zoom=zoom, zoom_ini=zoom, zoom_fim=zoom + 0.06,
+                         foco_x=x, foco_x_ini=x, foco_x_fim=x,
+                         foco_y=y, foco_y_ini=y, foco_y_fim=y)
+
+
 def _montar_kit_piloto(t2: Path, kit: Path) -> None:
     """Copia o kit do repo, as imagens, o mix e as props para o workspace."""
     from .. import remotion_m4
@@ -1382,6 +1425,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
         if not dry_run and formato in QUANTIDADE_ELENCO and not elenco:
             raise ValueError(f"{formato}: composição perdeu os recortes da abertura")
         if elenco:
+            _enquadrar_elenco(props, elenco)
             props["elenco"] = elenco
             caminho_props.write_text(json.dumps(props, ensure_ascii=False, indent=2),
                                      encoding="utf-8")

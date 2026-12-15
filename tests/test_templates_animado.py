@@ -839,3 +839,21 @@ def test_duelo_refaz_direcao_incompleta_antes_de_gerar_imagens(monkeypatch):
         animado.montar_minimo(roteiro, dry_run=False)
     assert len(respostas) == 2
     assert "2 distinct monster cutouts" in respostas[1][-1]["content"]
+
+
+@pytest.mark.parametrize("aspectos", [[1.07, 0.62], [1.35], [0.4]])
+def test_elenco_cabe_no_plano_geral_e_foco_acompanha_criatura(aspectos):
+    figuras = [{"src": f"{i}.png", "id": str(i), "aspecto": aspecto, "papel": "monstro",
+                "silhueta": True, "altura": 1.05, "x": 0.5, "y": 0.78}
+               for i, aspecto in enumerate(aspectos)]
+    cena = {"camadas": figuras, "planos": [{"ini": i} for i in range(4)]}
+    animado._enquadrar_elenco({"cenas": [cena]}, {"figuras": figuras})
+    caixas = []
+    for f in figuras:
+        raio = f["altura"] * f["aspecto"] * 1920 / 1080 / 2
+        caixas.append((f["x"] - raio, f["x"] + raio))
+        assert not f["silhueta"]
+        assert f["y"] - f["altura"] >= 0.14
+    assert all(0.05 <= esq < direita <= 0.95 for esq, direita in caixas)
+    assert all(a[1] < b[0] for a, b in zip(caixas, caixas[1:]))
+    assert {plano["alvo"] for plano in cena["planos"]} == {None, *(f["id"] for f in figuras)}
