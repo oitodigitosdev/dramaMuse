@@ -1,11 +1,13 @@
 """Juiz de visão do estilo dos recortes do T2 comparados ao mascote.
 
 O canal T2 tem um mascote (menino de moletom verde) com linguagem visual
-própria: cabeça grande, traço preto grosso e uniforme, cor chapada com uma
-sombra, formas arredondadas e olhos grandes. Cada recorte de
-personagem/animal/monstro gerado é comparado com a pose de referência do
-mascote por um modelo de visão barato do Gemini; abaixo de `NOTA_MINIMA` o
-piloto gera de novo uma vez com o prompt reforçado.
+própria: forma gráfica 2D de suspense juvenil, traço preto grosso e uniforme,
+cel shading e cor chapada. Cada recorte de personagem/animal/monstro/objeto
+gerado é comparado com a pose de referência do mascote por um modelo de visão
+barato do Gemini, que também aponta defeitos concretos (anatomia, braços,
+sombra/base/chão, correspondência ao sujeito e estilo); abaixo de
+`NOTA_MINIMA` ou com defeito concreto o piloto gera de novo uma vez com o
+prompt reforçado.
 
 Reusa a mesma chave (`GEMINI_API_KEY`), o mesmo transporte HTTP
 (`utils.executar_http`/`verificar_http`) e o mesmo registro de gasto
@@ -33,6 +35,7 @@ MODELO_PADRAO = "gemini-3.5-flash-lite"
 TIMEOUT_S = 90
 NOTA_MINIMA = 7.0
 LARGURA_MAX = 512
+CINZA_NEUTRO = (128, 128, 128)
 
 
 class Indisponivel(RuntimeError):
@@ -45,7 +48,12 @@ def modelo_ativo() -> str:
 
 def _imagem_b64(caminho: str | os.PathLike) -> str:
     with Image.open(caminho) as imagem:
-        rgb = imagem.convert("RGB")
+        if imagem.mode in ("RGBA", "LA", "PA") or "transparency" in imagem.info:
+            rgba = imagem.convert("RGBA")
+            fundo = Image.new("RGBA", rgba.size, (*CINZA_NEUTRO, 255))
+            rgb = Image.alpha_composite(fundo, rgba).convert("RGB")
+        else:
+            rgb = imagem.convert("RGB")
         largura, altura = rgb.size
         if largura > LARGURA_MAX:
             nova_altura = max(1, int(round(altura * (LARGURA_MAX / largura))))
@@ -55,23 +63,38 @@ def _imagem_b64(caminho: str | os.PathLike) -> str:
     return base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def montar_prompt() -> str:
+def montar_prompt(sujeito: str | None = None) -> str:
+    pedido = (f" The requested subject is: {sujeito.strip()}."
+              if isinstance(sujeito, str) and sujeito.strip() else "")
     return (
-        "You are a strict art-style judge. Image 1 is a new asset generated for "
-        "our animated horror short; Image 2 is the channel mascot reference (a "
-        "cartoon child in a green hoodie). The subject may differ (a character, "
-        "an animal, a monster or an object); judge ONLY the drawing style.\n"
-        "Answer these questions objectively:\n"
-        "1. mesmo_traco: is the outline the same thick, uniform black line as the "
-        "mascot (not a thin or realistic line)?\n"
-        "2. cor_chapada: are the colors flat fills with at most one soft shadow "
-        "shape (not gradients, not painterly rendering)?\n"
-        "3. proporcao_cartoon: is the proportion cartoon-like, with a big round "
-        "head and big expressive eyes (not realistic adult proportions)?\n"
-        "4. nota: 0-10, where 7+ means it clearly belongs to the same children's "
-        "cartoon mascot style and below 7 means it looks out of place.\n"
-        'Reply with JSON only: {"mesmo_traco": bool, "cor_chapada": bool, '
-        '"proporcao_cartoon": bool, "nota": number, "motivo": "short reason"}.'
+        "You are a strict art-style and quality judge. Image 1 is a new asset "
+        "generated for our animated horror short; Image 2 is the channel mascot "
+        "reference (a boy in a green hoodie drawn in a 2D graphic teen suspense "
+        "style with thick uniform black outline and cel shading), shown over a "
+        "neutral gray background." + pedido + "\n"
+        "Inspect concrete defects objectively, not only style:\n"
+        "1. anatomia: is the anatomy coherent and complete (correct number of "
+        "limbs, hands, feet and body parts, no extra, missing or deformed "
+        "limbs, natural proportions, no oversized head)?\n"
+        "2. bracos: are the arms anatomically correct (exactly two when the "
+        "subject is humanoid, attached to the shoulders, normal length and "
+        "shape, no extra, missing or twisted arms)?\n"
+        "3. sombra: true ONLY if the asset has NO cast shadow, NO drop shadow, "
+        "NO base and NO ground or floor under/behind the subject; false if any "
+        "shadow, base or ground is visible (the transparent area shows neutral "
+        "gray, not black).\n"
+        "4. corresponde_ao_sujeito: does the image depict the requested subject "
+        "faithfully (same species/object, not replaced by a different creature; "
+        "objects must not be anthropomorphized with faces or limbs)?\n"
+        "5. estilo: is it in the same 2D graphic teen suspense style as the "
+        "mascot, with thick uniform black outline, cel shading and flat fill "
+        "colors (not thin/realistic lines, not painterly, not oversized heads "
+        "or baby proportions)?\n"
+        "6. nota: 0-10, where 7+ means it belongs to the same style with no "
+        "concrete defect and below 7 means it looks out of place or defective.\n"
+        'Reply with JSON only: {"anatomia": bool, "bracos": bool, '
+        '"sombra": bool, "corresponde_ao_sujeito": bool, "estilo": bool, '
+        '"nota": number, "motivo": "short reason"}.'
     )
 
 
@@ -110,8 +133,16 @@ def _json_do_texto(texto: str) -> dict:
     return dados
 
 
+def _bool_se_presente(dados: dict, nomes: tuple[str, ...], padrao: bool) -> bool:
+    for nome in nomes:
+        valor = dados.get(nome)
+        if isinstance(valor, bool):
+            return valor
+    return padrao
+
+
 def avaliar(imagem: str | os.PathLike, referencia: str | os.PathLike, *,
-            postar=None) -> dict:
+            postar=None, sujeito: str | None = None) -> dict:
     """Nota 0-10 do recorte contra o mascote; levanta se o juiz não responder."""
     chave = chave_gemini()
     if not chave:
@@ -123,7 +154,7 @@ def avaliar(imagem: str | os.PathLike, referencia: str | os.PathLike, *,
                              "data": _imagem_b64(imagem)}},
             {"inline_data": {"mime_type": "image/png",
                              "data": _imagem_b64(referencia)}},
-            {"text": montar_prompt()},
+            {"text": montar_prompt(sujeito)},
         ]}],
         "generationConfig": {"responseMimeType": "application/json",
                              "temperature": 0.0},
@@ -152,11 +183,29 @@ def avaliar(imagem: str | os.PathLike, referencia: str | os.PathLike, *,
     nota = dados.get("nota")
     if not isinstance(nota, (int, float)) or isinstance(nota, bool):
         raise Indisponivel("juiz de estilo sem nota numérica")
+    estilo_antigo = [dados[k] for k in ("mesmo_traco", "cor_chapada")
+                     if isinstance(dados.get(k), bool)]
+    padrao_estilo = all(estilo_antigo) if estilo_antigo else True
+    estilo = _bool_se_presente(dados, ("estilo",), padrao_estilo)
+    sombra = _bool_se_presente(dados, ("sem_sombra", "sombra"), True)
+    if isinstance(dados.get("tem_sombra"), bool) and dados["tem_sombra"]:
+        sombra = False
+    if isinstance(dados.get("sombra_visivel"), bool) and dados["sombra_visivel"]:
+        sombra = False
     return {
         "nota": max(0.0, min(10.0, float(nota))),
-        "mesmo_traco": bool(dados.get("mesmo_traco")),
-        "cor_chapada": bool(dados.get("cor_chapada")),
-        "proporcao_cartoon": bool(dados.get("proporcao_cartoon")),
+        "anatomia": _bool_se_presente(dados, ("anatomia",), True),
+        "bracos": _bool_se_presente(dados, ("bracos",), True),
+        "sombra": sombra,
+        "sem_sombra": sombra,
+        "corresponde_ao_sujeito": _bool_se_presente(
+            dados, ("corresponde_ao_sujeito", "correspondencia", "corresponde"),
+            True),
+        "estilo": estilo,
+        "mesmo_traco": _bool_se_presente(dados, ("mesmo_traco",), estilo),
+        "cor_chapada": _bool_se_presente(dados, ("cor_chapada",), estilo),
+        "proporcao_cartoon": _bool_se_presente(
+            dados, ("proporcao_cartoon",), True),
         "motivo": str(dados.get("motivo") or ""),
         "modelo": modelo,
     }

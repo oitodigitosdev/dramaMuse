@@ -22,6 +22,8 @@ export type CenaFicha = {
   inicio_s: number;
   fim_s: number;
   tipo: TipoCena;
+  /** Fundo ilustrado da cena; ausente em props antigos. */
+  fundo?: string;
 };
 
 export type FichaProps = {
@@ -35,6 +37,8 @@ export type FichaProps = {
   imagens: {
     criatura: string;
     fundo: string;
+    /** Fundos ilustrados distintos, um por cena. */
+    fundos?: string[];
   };
   cenas: CenaFicha[];
 };
@@ -72,13 +76,19 @@ export const defaultProps: FichaProps = {
   palavras: palavrasExemplo,
   imagens: {
     criatura: "ficha/img/criatura.png",
-    fundo: "ficha/img/fundo.png",
+    fundo: "ficha/img/fundo-01.png",
+    fundos: [
+      "ficha/img/fundo-01.png",
+      "ficha/img/fundo-02.png",
+      "ficha/img/fundo-03.png",
+      "ficha/img/fundo-04.png",
+    ],
   },
   cenas: [
-    { inicio_s: 0, fim_s: 6, tipo: "abertura" },
-    { inicio_s: 6, fim_s: 24, tipo: "ficha" },
-    { inicio_s: 24, fim_s: 40, tipo: "sinais" },
-    { inicio_s: 40, fim_s: 54, tipo: "regra" },
-    { inicio_s: 54, fim_s: 60, tipo: "pergunta" },
+    { inicio_s: 0, fim_s: 6, tipo: "abertura", fundo: "ficha/img/fundo-01.png" },
+    { inicio_s: 6, fim_s: 24, tipo: "ficha", fundo: "ficha/img/fundo-02.png" },
+    { inicio_s: 24, fim_s: 40, tipo: "sinais", fundo: "ficha/img/fundo-03.png" },
+    { inicio_s: 40, fim_s: 54, tipo: "regra", fundo: "ficha/img/fundo-04.png" },
+    { inicio_s: 54, fim_s: 60, tipo: "pergunta", fundo: "ficha/img/fundo-03.png" },
   ],
 };

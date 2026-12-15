@@ -298,7 +298,7 @@ def test_sfx_sumido_do_catalogo_usa_proximo_candidato(tmp_path, monkeypatch):
     assert "substituto de chicote" in fontes[0]["licenca"]
 
 
-def test_sfx_sumido_sem_candidato_usa_fallback_sintetico(tmp_path, monkeypatch):
+def test_sfx_sumido_sem_candidato_e_omitido_em_producao(tmp_path, monkeypatch):
     lib = tmp_path / "biblioteca"
     monkeypatch.setenv(biblioteca.ENV_RAIZ, str(lib))
     original = _catalogo_sfx_teste(lib, "chicote", b"a")
@@ -306,22 +306,16 @@ def test_sfx_sumido_sem_candidato_usa_fallback_sintetico(tmp_path, monkeypatch):
     (lib / "sfx" / "chicote.wav").unlink()
 
     def banco_falso(pasta: Path) -> dict[str, Path]:
-        pasta.mkdir(parents=True, exist_ok=True)
-        alvo = pasta / "whip.wav"
-        alvo.write_bytes(b"sintetico")
-        return {"whip": alvo, "thump": alvo}
+        pytest.fail("produção não pode gerar SFX sintético")
 
     monkeypatch.setattr(piloto, "_gerar_sfx_banco", banco_falso)
 
     roteiro = {"cenas": [{"sfx": [{"som": "chicote"}]}]}
-    banco, fontes = piloto._preparar_sfx_biblioteca(
-        roteiro, tmp_path / "audio" / "sfx_biblioteca", biblioteca)
+    pasta = tmp_path / "audio" / "sfx_biblioteca"
+    banco, fontes = piloto._preparar_sfx_biblioteca(roteiro, pasta, biblioteca)
 
-    assert list(banco) == ["chicote"]
-    assert banco["chicote"].read_bytes() == b"sintetico"
-    linha = piloto._linha_fonte("SFX", fontes[0])
-    assert "fallback sintetizado" in linha
-    assert "banco sintetizado em uso" not in linha
+    assert banco == {} and fontes == []
+    assert not (tmp_path / "audio" / "sfx_procedural").exists()
 
 
 @pytest.mark.parametrize("expandir_poses", [False, True])
@@ -1963,12 +1957,14 @@ def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
                   "sujeito": "an old grandmother"}
     prompt = piloto.prompt_do_asset(personagem)
     assert prompt.startswith(piloto.PREFIXO_RECORTE)
-    for traco in ("big head about one third", "thick uniform black outline",
-                  "flat colors with one shade", "rounded shapes",
-                  "big expressive eyes", "mascot"):
+    for traco in ("2D graphic", "teen suspense", "thick uniform black outline",
+                  "cel shading", "flat fill colors", "strict coherent anatomy",
+                  "natural proportions", "no shadows", "no base", "no ground",
+                  "mascot"):
         assert traco in prompt
     # O prefixo descreve só o traço: não transforma a avó em criança.
-    assert "child" not in prompt
+    assert "child" not in prompt and "chibi" not in prompt
+    assert "cartoon" not in prompt and "big head" not in prompt
 
     animal = {"id": "cao", "tipo": "recorte", "papel": "animal",
               "sujeito": "brown dog", "poses": {"acao": "barking"}}
@@ -1976,20 +1972,25 @@ def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
     assert "brown dog, barking" in prompt_animal
     assert "no humans" in prompt_animal
     assert "fully clothed" not in prompt_animal and "big head" not in prompt_animal
+    assert "no shadows" in prompt_animal and "no base" in prompt_animal
 
     monstro = {"id": "bicho", "tipo": "recorte", "papel": "monstro",
                "sujeito": "a tall shadow figure"}
     prompt_monstro = piloto.prompt_do_asset(monstro)
     assert prompt_monstro.startswith(piloto.PREFIXO_RECORTE_MONSTRO)
     assert "terror" in prompt_monstro
+    assert "menacing" in prompt_monstro
     assert "thick uniform black outline" in prompt_monstro
     assert "flat fill colors" in prompt_monstro
+    assert "no anthropomorphic" in prompt_monstro
+    assert "no shadows" in prompt_monstro and "no ground" in prompt_monstro
 
     objeto = {"id": "saco", "tipo": "recorte", "papel": "objeto",
               "sujeito": "a small burlap sack"}
     prompt_objeto = piloto.prompt_do_asset(objeto)
     assert prompt_objeto.startswith(piloto.PREFIXO_RECORTE_OBJETO)
     assert "fully clothed" not in prompt_objeto and "no humans" in prompt_objeto
+    assert "not anthropomorphized" in prompt_objeto
     assert "thick uniform black outline" in prompt_objeto
     assert "flat fill colors" in prompt_objeto
 

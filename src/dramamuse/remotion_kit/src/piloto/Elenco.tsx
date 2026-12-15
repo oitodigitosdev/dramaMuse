@@ -1,9 +1,23 @@
 import React from "react";
-import {AbsoluteFill, Img, interpolate, staticFile, useCurrentFrame, useVideoConfig} from "remotion";
-import {Legenda} from "./Legenda";
+import {Easing, interpolate, useCurrentFrame, useVideoConfig} from "remotion";
 import type {PilotoProps} from "./types";
 
 type Props = {episodio: PilotoProps; elenco: NonNullable<PilotoProps["elenco"]>};
+
+/** Instante narrado em que a criatura é apresentada na cena dela. */
+const apresentacao = (
+  episodio: PilotoProps,
+  figura: NonNullable<PilotoProps["elenco"]>["figuras"][number],
+): number => {
+  const cena = episodio.cenas[figura.cena];
+  if (!cena) return 0;
+  const camada = cena.camadas.find((c) => c.src === figura.src || c.id === figura.src);
+  const aparece = camada?.aparece_em ?? cena.ini + (camada?.atraso_s ?? 0);
+  if (aparece != null) return Math.max(cena.ini, aparece);
+  return cena.ini;
+};
+
+const clamp = {extrapolateLeft: "clamp", extrapolateRight: "clamp"} as const;
 
 export const Elenco: React.FC<Props> = ({episodio, elenco}) => {
   const frame = useCurrentFrame();
@@ -17,46 +31,44 @@ export const Elenco: React.FC<Props> = ({episodio, elenco}) => {
     fontFamily: "Arial, sans-serif", fontWeight: 900, textTransform: "uppercase",
     color: "#ffe7b3", textAlign: "center", textShadow: "0 4px 10px #040403",
   };
+  const tempos = figuras.map((figura) => apresentacao(episodio, figura));
+
   if (tempo >= dur) {
     if (duelo) return null;
-    const indice = figuras.findIndex(({cena}) => {
-      const c = episodio.cenas[cena];
-      return tempo >= c.ini && tempo < Math.min(c.fim, c.ini + 2.4);
+    const indice = figuras.findIndex((_, i) => {
+      const cena = episodio.cenas[figuras[i].cena];
+      if (!cena) return false;
+      const ini = tempos[i];
+      const fim = Math.min(cena.fim, ini + 2.4);
+      return tempo >= ini && tempo < fim;
     });
     if (indice < 0) return null;
     const figura = figuras[indice];
     const cena = episodio.cenas[figura.cena];
-    const fim = Math.min(cena.fim, cena.ini + 2.4);
+    const ini = tempos[indice];
+    const fim = Math.min(cena.fim, ini + 2.4);
+    const entrada = interpolate(tempo, [ini, ini + 0.18], [0, 1], {...clamp, easing: Easing.out(Easing.cubic)});
     return (
       <div style={{...fonte, position: "absolute", top: (cena.legenda?.y ?? 0.86) > 0.5 ? 240 : 1420,
         left: 82, background: "#151317ed", borderLeft: "10px solid #d64033", padding: "18px 30px",
-        fontSize: Math.min(51, 1050 / figura.nome.length), opacity: Math.min(1, (fim - tempo) * 5)}}>
+        fontSize: Math.min(51, 1050 / figura.nome.length),
+        opacity: entrada * Math.min(1, (fim - tempo) * 5),
+        transform: `translateY(${(1 - entrada) * 14}px)`}}>
         <span style={{color: "#ffb851", marginRight: 22}}>{indice + 1} / 5</span>{figura.nome}
       </div>
     );
   }
-  const progresso = tempo / dur;
+
+  // A própria cena mantém o movimento e a legenda sob a chamada.
+  const saida = interpolate(tempo, [dur * 0.78, dur], [1, 0], clamp);
+  const avancar = interpolate(tempo, [0, dur], [0.3, 1], {...clamp, easing: Easing.out(Easing.cubic)});
   return (
-    <AbsoluteFill style={{...fonte, background: "radial-gradient(ellipse at 50% 48%, #653126, #161217 67%, #06070a)"}}>
-      <div style={{position: "absolute", width: "100%", top: 240, fontSize: 62, letterSpacing: 6}}>
-        {duelo ? "WHO WINS?" : "FIVE LEGENDS"}
-      </div>
-      {figuras.map(({nome, src}, i) => {
-        const x = duelo ? 275 + 530 * i : i < 3 ? 215 + i * 325 : 365 + (i - 3) * 350;
-        const y = duelo ? 448 : i < 3 ? 400 : 935;
-        const escala = interpolate(progresso, [0, 1], [0.96, 1.035]);
-        return (
-          <div key={src} style={{position: "absolute", left: x, top: y, width: duelo ? 460 : 300,
-            transform: "translateX(-50%)"}}>
-            <Img src={staticFile(src)} style={{width: "100%", height: duelo ? 740 : 390,
-              objectFit: "contain", transform: "scale(" + escala + ")", filter: "drop-shadow(0 10px 18px #090604)"}} />
-            <div style={{marginTop: 22, fontSize: duelo ? 51 : 38, lineHeight: 1.08, overflowWrap: "anywhere"}}>{nome}</div>
-          </div>
-        );
-      })}
-      {duelo ? <div style={{position: "absolute", top: 803, left: 450, width: 180, fontSize: 95,
-        color: "#ffba5c", fontStyle: "italic", WebkitTextStroke: "3px #2c100a"}}>VS</div> : null}
-      <Legenda palavras={episodio.palavras} cena={{...primeira, legenda: {...primeira.legenda, y: 0.86}}} tempo={tempo} fps={fps}/>
-    </AbsoluteFill>
+    <div style={{...fonte, position: "absolute", top: (primeira.legenda?.y ?? 0.86) > 0.5 ? 216 : 1350,
+      left: 82, opacity: saida, background: "#100f12ef", padding: "20px 32px 24px",
+      fontSize: 52, letterSpacing: 4}}>
+      {duelo ? "WHO WINS?" : "FIVE LEGENDS"}
+      <div style={{position: "absolute", bottom: 0, left: 0, height: 7, width: "100%",
+        background: "#d64033", transformOrigin: "left", transform: `scaleX(${avancar})`}} />
+    </div>
   );
 };

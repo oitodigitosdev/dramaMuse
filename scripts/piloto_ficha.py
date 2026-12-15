@@ -61,8 +61,8 @@ SINAIS_ATRASO_LINHA_S = 0.5
 PREFIXO_FUNDO = (
     "dark woodcut engraving illustration, coarse carved black ink lines, "
     "high contrast, eerie folklore atmosphere, off-white and charcoal palette "
-    "with one deep red accent, ominous night scene, no characters in focus, "
-    "no text, no letters, vertical 9:16"
+    "with one deep red accent, ominous night scene, empty setting with no "
+    "people and no creatures, no text, no letters, vertical 9:16"
 )
 PREFIXO_RECORTE = (
     "single isolated creature on pure off-white background, dark woodcut "
@@ -104,6 +104,27 @@ def _texto(valor: object) -> bool:
     return isinstance(valor, str) and bool(valor.strip())
 
 
+def _validar_fundos(valor: object) -> list[str]:
+    """3 a 4 fundos ilustrados distintos, sem repetição."""
+    _exigir(isinstance(valor, list) and 3 <= len(valor) <= 4,
+            "fundos precisa ser lista de 3 a 4 cenários")
+    _exigir(all(_texto(item) for item in valor),
+            "cada item de fundos precisa ser texto não vazio")
+    limpos = [item.strip() for item in valor]
+    _exigir(len({item.casefold() for item in limpos}) == len(limpos),
+            "fundos precisam ser distintos")
+    return limpos
+
+
+def _fundos_e_mapa(roteiro: dict) -> tuple[list[str], list[int]]:
+    """Sujeitos dos fundos e o índice de fundo dirigido por cada fala."""
+    if roteiro.get("fundos") is not None:
+        fundos = _validar_fundos(roteiro["fundos"])
+        mapa = [int(fala.get("fundo", 0)) for fala in roteiro.get("falas") or []]
+        return fundos, mapa
+    return [roteiro["fundo_sujeito"]], [0 for _ in roteiro.get("falas") or []]
+
+
 def validar_roteiro(roteiro: dict) -> None:
     """Campos obrigatórios, ameaça 1-5 e falas com tipo conhecido."""
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
@@ -125,7 +146,15 @@ def validar_roteiro(roteiro: dict) -> None:
     _exigir(_texto(criatura.get("sujeito_imagem")),
             "criatura.sujeito_imagem obrigatório")
 
-    _exigir(_texto(roteiro.get("fundo_sujeito")), "fundo_sujeito obrigatório")
+    tem_fundos = "fundos" in roteiro
+    if tem_fundos:
+        fundos = _validar_fundos(roteiro.get("fundos"))
+        if "fundo_sujeito" in roteiro:
+            _exigir(_texto(roteiro.get("fundo_sujeito")),
+                    "fundo_sujeito precisa ser texto não vazio")
+    else:
+        _exigir(_texto(roteiro.get("fundo_sujeito")), "fundo_sujeito obrigatório")
+        fundos = None
     _exigir(_texto(roteiro.get("regra")), "regra obrigatória")
     _exigir(_texto(roteiro.get("pergunta")), "pergunta obrigatória")
 
@@ -136,6 +165,17 @@ def validar_roteiro(roteiro: dict) -> None:
         _exigir(fala.get("tipo") in TIPOS_CENA,
                 f"fala {i}: tipo inválido (use {', '.join(TIPOS_CENA)})")
         _exigir(_texto(fala.get("fala")), f"fala {i} vazia")
+        if tem_fundos:
+            indice = fala.get("fundo")
+            _exigir(isinstance(indice, int) and not isinstance(indice, bool)
+                    and 0 <= indice < len(fundos),
+                    f"fala {i}: fundo precisa ser índice de 0 a {len(fundos) - 1}")
+        elif "fundo" in fala:
+            raise ErroRoteiro(f"fala {i}: fundo exige roteiro com fundos")
+    if tem_fundos:
+        usados = {fala["fundo"] for fala in falas}
+        _exigir(usados == set(range(len(fundos))),
+                "cada fundo precisa dirigir pelo menos uma fala")
     # Toda cena narrativa do formato precisa aparecer pelo menos uma vez.
     tipos = [fala["tipo"] for fala in falas]
     _exigir(tipos[0] == "abertura", "a primeira fala precisa ser a abertura")
@@ -443,10 +483,15 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *, custo=None) -
     cache = pasta / ("_cache_dry" if dry_run else "_cache_real")
     cache.mkdir(parents=True, exist_ok=True)
     criatura = roteiro["criatura"]
-    assets = (
-        ("criatura", criatura["sujeito_imagem"], "recorte"),
-        ("fundo", roteiro["fundo_sujeito"], "fundo"),
-    )
+    fundos, _ = _fundos_e_mapa(roteiro)
+    if len(fundos) == 1:
+        itens_fundo = (("fundo", fundos[0], "fundo"),)
+    else:
+        itens_fundo = tuple(
+            (f"fundo-{i + 1:02d}", sujeito, "fundo")
+            for i, sujeito in enumerate(fundos)
+        )
+    assets = (("criatura", criatura["sujeito_imagem"], "recorte"), *itens_fundo)
     geradas = 0
     for nome, sujeito, tipo in assets:
         chave = hashlib.sha256(prompt_do_asset(sujeito, tipo).encode()).hexdigest()
@@ -474,6 +519,18 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *, custo=None) -
 # --------------------------------------------------------------------------
 def montar_props(roteiro: dict, narracao: dict) -> dict:
     criatura = roteiro["criatura"]
+    fundos, mapa = _fundos_e_mapa(roteiro)
+    if len(fundos) == 1:
+        nomes = ["fundo.png"]
+    else:
+        nomes = [f"fundo-{i + 1:02d}.png" for i in range(len(fundos))]
+    caminhos = [f"ficha/img/{nome}" for nome in nomes]
+    cenas = []
+    for i, cena in enumerate(narracao["cenas"]):
+        indice = mapa[i] if i < len(mapa) else 0
+        if not 0 <= indice < len(caminhos):
+            raise ErroRoteiro(f"cena {i}: fundo {indice!r} fora da lista")
+        cenas.append({**cena, "fundo": caminhos[indice]})
     return {
         "titulo": roteiro["titulo"],
         "criatura": {
@@ -488,9 +545,10 @@ def montar_props(roteiro: dict, narracao: dict) -> dict:
         "palavras": narracao["palavras"],
         "imagens": {
             "criatura": "ficha/img/criatura.png",
-            "fundo": "ficha/img/fundo.png",
+            "fundo": caminhos[0],
+            "fundos": caminhos,
         },
-        "cenas": narracao["cenas"],
+        "cenas": cenas,
     }
 
 
@@ -517,6 +575,26 @@ def validar_props(props: dict) -> None:
     _exigir(isinstance(imagens, dict)
             and _texto(imagens.get("criatura")) and _texto(imagens.get("fundo")),
             "props.imagens precisa de criatura e fundo")
+    fundos = imagens.get("fundos")
+    if fundos is not None:
+        _exigir(isinstance(fundos, list) and bool(fundos)
+                and all(_texto(fundo) for fundo in fundos)
+                and len(set(fundos)) == len(fundos),
+                "props.imagens.fundos precisa de caminhos distintos")
+        _exigir(imagens["fundo"] == fundos[0],
+                "props.imagens.fundo precisa ser o primeiro de fundos")
+        usados = []
+        for i, cena in enumerate(cenas):
+            if len(fundos) > 1:
+                _exigir(_texto(cena.get("fundo")),
+                        f"props.cenas[{i}].fundo obrigatório")
+            if "fundo" in cena:
+                _exigir(cena["fundo"] in fundos,
+                        f"props.cenas[{i}].fundo fora de props.imagens.fundos")
+                usados.append(cena["fundo"])
+        if len(fundos) > 1:
+            _exigir(set(usados) == set(fundos),
+                    "cada fundo precisa aparecer em pelo menos uma cena")
 
 
 # --------------------------------------------------------------------------

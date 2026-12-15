@@ -48,6 +48,7 @@ pelo piloto, inclusive no dry-run. O resultado sai com `renderer=remotion_t5`.
 """
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import importlib.util
@@ -168,6 +169,11 @@ def _regras(piloto: bool = False, roleta: bool = False) -> str:
         "- `poses` is optional and only for `papel` personagem/animal: an object "
         "whose keys are in (" + poses_asset + ") and that MUST include "
         "`parada`; each value is a prompt suffix.\n"
+        "- Keep parada neutral. For a specific gesture, use a reage pose and "
+        "set asset.gesto to the exact continuous phrase spoken once while the "
+        "character is present, e.g. holds up two fingers. Never use a repeated "
+        "idle reaction for a signal, number or clue. For human characters, "
+        "omit reage entirely if you have no gesto.\n"
         "- Optional asset keys: `segura`, `acoes` (verb list), `luz` {x, y}, "
         "`altura`, `y`, `chao`, `deitado`.\n"
         "- Optional `biblioteca`: the id of an entry from the REUSABLE LIBRARY "
@@ -719,6 +725,10 @@ def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None,
             # `monstro`; um bloco `roleta` vindo do LLM nunca é aceito.
             dados_llm.pop("roleta", None)
             minimo = _preparar_minimo(dados_llm, roteiro, falas_roteiro)
+            for figura in minimo["assets"]:
+                if (figura.get("papel") == "personagem" and "reage" in (figura.get("poses") or {})
+                        and not figura.get("gesto")):
+                    raise ValueError(f"{figura['id']}: declare gesto or remove reage")
             minimo = _finalizar(minimo)
             break
         except ValueError as erro:
@@ -749,7 +759,10 @@ def _metricas(resultado: dict) -> dict:
     narracao = resultado.get("narracao") or {}
     imagens = resultado.get("imagens") or {}
     roteiro = resultado.get("roteiro") or {}
+    qa = imagens.get("qa_estilo") or {}
     return {
+        "estilo_aprovado": bool(qa) and not (
+            qa.get("reprovados") or qa.get("indisponivel") or qa.get("sem_nota")),
         "cenas": len(roteiro.get("cenas") or []),
         "assets": len(roteiro.get("assets") or []),
         "duracao_s": round(float(narracao.get("duracao_s") or 0.0), 3),
@@ -891,6 +904,33 @@ def _pasta_mascote_biblioteca() -> str | None:
     return None
 
 
+MASCOTE_REFERENCIA_ARQUIVO = "parado_medo"
+
+
+def _referencia_mascote_data_uri(pasta_mascote: str | Path | None) -> str | None:
+    """PNG de referência do mascote em data URI (ou None se ausente/ilegível).
+
+    Prefere `parado_medo.png` (pose usada no teste da API Runware) e cai nas
+    demais poses conhecidas. O conteúdo nunca vai para log.
+    """
+    pasta = Path(pasta_mascote or PILOTO.PASTA_MASCOTE_PADRAO)
+    nomes = (MASCOTE_REFERENCIA_ARQUIVO, PILOTO.MASCOTE_REFERENCIA,
+             *PILOTO.MASCOTES_IMAGENS)
+    for nome in dict.fromkeys(nomes):
+        alvo = pasta / f"{nome}.png"
+        if not _existe_arquivo(alvo):
+            continue
+        try:
+            dados = alvo.read_bytes()
+        except OSError:
+            return None
+        if not dados:
+            continue
+        codificado = base64.b64encode(dados).decode("ascii")
+        return "data:image/png;base64," + codificado
+    return None
+
+
 def exigir_mascote(*, dry_run: bool) -> str | None:
     """Valida as poses reais antes de qualquer etapa paga do T2.
 
@@ -919,7 +959,7 @@ def carregar_sfx_fontes(caminho: str | Path | None = None) -> dict[str, dict]:
 
     Só entra no dicionário a entrada com `pagina`, `autor` e `licenca` não
     vazios. Arquivo ausente, JSON inválido ou entrada incompleta devolve `{}`:
-    sem sidecar válido o T2 usa o banco sintetizado.
+    sem sidecar válido o T2 não usa o arquivo e omite o som no mix.
     """
     caminho = Path(caminho or CAMINHO_SFX_FONTES)
     try:
@@ -968,6 +1008,31 @@ def _arquivos_de_audio_do_piloto() -> set[str]:
             | set(PILOTO.AMBIENTES_ARQUIVOS.values()))
 
 
+def _info_licenciada(nome: str, fontes: dict[str, dict]) -> dict | None:
+    """Crédito do arquivo pelo nome real ou pelo alias do processado.
+
+    O sidecar/atalho pode citar o MP3 original do template (`bark_4.mp3`)
+    enquanto a pasta licenciada tem o WAV processado com o nome lógico
+    (`bark.wav`), ou o mesmo radical com outra extensão.
+    """
+    direto = fontes.get(nome)
+    if direto:
+        return direto
+    stem = Path(nome).stem
+    if stem in PILOTO.SFX_ARQUIVOS:
+        original = PILOTO.SFX_ARQUIVOS[stem][0]
+        if original in fontes:
+            return fontes[original]
+    if stem in PILOTO.AMBIENTES_ARQUIVOS:
+        original = PILOTO.AMBIENTES_ARQUIVOS[stem]
+        if original in fontes:
+            return fontes[original]
+    for original in _arquivos_de_audio_do_piloto():
+        if Path(original).stem == stem and original in fontes:
+            return fontes[original]
+    return None
+
+
 def _sha256(caminho: Path) -> str | None:
     try:
         h = hashlib.sha256()
@@ -1000,6 +1065,9 @@ def _sha_catalogo_por_arquivo(biblioteca) -> dict[str, str]:
     return shas
 
 
+EXTENSOES_AUDIO = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
+
+
 def _preparar_sfx_licenciado(
     sfx_dir: str | Path | None, fontes: dict[str, dict], destino: Path,
     biblioteca=None,
@@ -1008,14 +1076,21 @@ def _preparar_sfx_licenciado(
 
     A pasta devolvida existe sempre (pode estar vazia). Assim o piloto nunca cai
     na pasta padrão de produção por engano: sem sidecar válido, `sfx_dir` é uma
-    pasta vazia e o mix usa o banco sintetizado. A biblioteca entra como fonte
-    de proveniência e, para nome vindo do catálogo, o arquivo local só passa se
-    o sha256 bater: um arquivo homônimo diferente é ignorado e registrado.
+    pasta vazia e o mix omite os sons. Aceita MP3 do template e WAV processado
+    pelo nome lógico, desde que o arquivo esteja no sidecar (página, autor e
+    licença) ou no catálogo. O crédito conferido também é gravado ao lado da
+    pasta (`<destino>.fontes.json`) para o piloto registrar em fontes_audio. A
+    biblioteca entra como fonte de proveniência e, para nome vindo do catálogo,
+    o arquivo local só passa se o sha256 bater: um arquivo homônimo diferente é
+    ignorado e registrado.
     """
     if destino.exists():
         shutil.rmtree(destino)
+    lado_fontes = Path(str(destino) + ".fontes.json")
+    lado_fontes.unlink(missing_ok=True)
     destino.mkdir(parents=True)
     ignorados: list[str] = []
+    usados_fontes: dict[str, dict] = {}
     origem = Path(sfx_dir) if sfx_dir else None
     try:
         if origem is None or not origem.is_dir():
@@ -1025,20 +1100,35 @@ def _preparar_sfx_licenciado(
     biblioteca = biblioteca or _biblioteca_ativa()
     shas_catalogo = _sha_catalogo_por_arquivo(biblioteca)
     if origem is not None:
-        arquivos = _arquivos_de_audio_do_piloto()
-        presentes = sorted(nome for nome in arquivos
-                           if _existe_arquivo(origem / nome))
+        presentes: list[str] = []
+        try:
+            presentes = sorted(
+                p.name for p in origem.iterdir()
+                if p.is_file() and p.suffix.lower() in EXTENSOES_AUDIO)
+        except OSError:
+            presentes = []
         usados: list[str] = []
         for nome in presentes:
-            if nome not in fontes:
+            if "mix" in Path(nome).stem.lower():
+                ignorados.append(nome)
+                continue
+            info = _info_licenciada(nome, fontes)
+            if info is None:
                 ignorados.append(nome)
                 continue
             esperado = shas_catalogo.get(nome)
+            if esperado is None:
+                for original in _arquivos_de_audio_do_piloto():
+                    if Path(original).stem == Path(nome).stem:
+                        esperado = shas_catalogo.get(original)
+                        if esperado is not None:
+                            break
             if esperado is not None and _sha256(origem / nome) != esperado:
                 # Homônimo do catálogo com conteúdo diferente: sem proveniência.
                 ignorados.append(nome)
                 continue
             usados.append(nome)
+            usados_fontes[nome] = dict(info)
         for nome in usados:
             alvo = destino / nome
             try:
@@ -1068,6 +1158,12 @@ def _preparar_sfx_licenciado(
                 os.symlink(caminho.resolve(), alvo)
             except OSError:
                 shutil.copy2(caminho, alvo)
+            info = fontes.get(caminho.name) or fontes.get(str(entrada.get("id")))
+            if info:
+                usados_fontes.setdefault(caminho.name, dict(info))
+    lado_fontes.write_text(json.dumps(
+        {"schema": 1, "arquivos": usados_fontes}, ensure_ascii=False),
+        encoding="utf-8")
     return destino, ignorados
 
 
@@ -1084,7 +1180,7 @@ def _registrar_sfx_ignorados(t2: Path, ignorados: list[str]) -> None:
     for nome in ignorados:
         linhas.append(
             f"SFX: {nome} — ignorado (sem proveniência ou sha diferente do "
-            "catálogo); banco sintetizado em uso")
+            "catálogo); som omitido")
     caminho.write_text("\n".join(linhas) + "\n", encoding="utf-8")
 
 
@@ -1232,13 +1328,17 @@ def _enquadrar_elenco(props: dict, elenco: dict) -> None:
         mascote = cena.get("mascote")
         if mascote:
             mascote.update(x=0.23, y=0.87, altura=0.25)
-        for c in cena["camadas"]:
-            if adversarios and c.get("papel") in ("animal", "personagem"):
-                c.update(x=0.38, y=0.83, altura=0.23)
+        if adversarios:
+            apoios = [c for c in cena["camadas"] if c["src"] not in ordem]
+            for i, apoio in enumerate(apoios):
+                # O mascote ocupa a esquerda. Distribua pistas e coadjuvantes
+                # na faixa livre, respeitando a largura real de cada recorte.
+                largura = 0.60 / len(apoios)
+                x = 0.36 + (i + 0.5) * largura
+                altura = min(0.23, (largura - 0.02) * 1080 / (1920 * apoio["aspecto"]))
+                apoio.update(x=round(x, 4), y=0.87, altura=round(altura, 4))
         for i, plano in enumerate(cena.get("planos", [])):
             alvo = next((c for c in cena["camadas"] if c["id"] == plano.get("alvo")), None)
-            if adversarios and alvo and alvo.get("papel") == "objeto":
-                continue
             visiveis = [f for f in figuras if (f.get("aparece_em") or 0) <= plano["ini"]]
             if i % 2 == 0 or not visiveis:
                 foco, zoom = None, 1.02
@@ -1410,9 +1510,33 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
     musica_antes = os.environ.get("DRAMAMUSE_MUSICA")
     os.environ["DRAMAMUSE_MUSICA"] = _pasta_musica(trilha)
 
+    # Referência PNG do mascote só para recortes (nunca fundos 9:16). No
+    # dry-run sem pasta explícita nem tenta ler a pasta padrão de produção.
+    referencia_mascote = None
+    if not dry_run or mascote_dir is not None:
+        referencia_mascote = _referencia_mascote_data_uri(
+            mascote_dir or PILOTO.PASTA_MASCOTE_PADRAO)
+
+    poses_base = {
+        nome: t2 / "img" / "_cache_real" / f"{figura['id']}__parada.png"
+        for figura in minimo["assets"] if figura.get("papel") == "personagem"
+        for nome, pose in PILOTO.nomes_das_imagens(figura) if pose in ("reage", "acao")
+    }
+
     def _imagem_com_custo(prompt: str, destino: Path, aspect: str) -> bool:
+        sem_referencia = aspect == "9:16" or prompt.startswith((
+            PILOTO.PREFIXO_RECORTE_OBJETO, PILOTO.PREFIXO_RECORTE_ANIMAL))
+        referencia = None if sem_referencia else referencia_mascote
+        base = poses_base.get(destino.name.split(".parcial", 1)[0])
+        if not sem_referencia and base and base.is_file():
+            referencia = "data:image/png;base64," + base64.b64encode(base.read_bytes()).decode("ascii")
+            prompt = "Same character as the reference. Preserve face, hair, age and wardrobe. " + prompt
+        if referencia is None:
+            return remotion_m4._tentar_gerar_imagem(
+                prompt, destino, aspect, custo=custo_runware, permitir_minimax=False)
         return remotion_m4._tentar_gerar_imagem(
-            prompt, destino, aspect, custo=custo_runware, permitir_minimax=False)
+            prompt, destino, aspect, custo=custo_runware, permitir_minimax=False,
+            referencia=referencia)
 
     opcoes = {}
     formato = (roteiro.get("roteiro_template") or {}).get("template")
@@ -1450,6 +1574,10 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             raise ValueError(f"{formato}: composição perdeu os recortes da abertura")
         if elenco:
             _enquadrar_elenco(props, elenco)
+            import qa_enquadramento
+            problemas = qa_enquadramento.validar_props(props)
+            if problemas:
+                raise ValueError("enquadramento do elenco: " + "; ".join(problemas))
             props["elenco"] = elenco
             caminho_props.write_text(json.dumps(props, ensure_ascii=False, indent=2),
                                      encoding="utf-8")

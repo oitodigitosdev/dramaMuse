@@ -75,7 +75,7 @@ def test_dry_run_offline_gera_abertura_e_revela_criatura(tmp_path):
 
     assert roleta["escolhida"]["id"] == "lechuza"
     assert roleta["indice"] == 0
-    assert roleta["ini"] == 0.0
+    assert 0 <= roleta["ini"] < roleta["revelar_em"]
     assert 0 < roleta["revelar_em"] < roleta["fim"] <= props["duracao_s"]
     assert roleta["fim"] <= roleta["revelar_em"] + piloto.ROLETA_REVELACAO_S + 1e-6
     assert [c["nome"] for c in roleta["criaturas"]] == [
@@ -180,7 +180,8 @@ def test_abertura_da_roleta_nunca_passa_de_3s():
     palavras = [{"t": t, "fim": i * 0.5}
                 for i, t in enumerate("Who is it tonight here with us now".split(), 1)]
     props = piloto._props_roleta(bloco, {"palavras": palavras}, 10)
-    assert props["fim"] <= piloto.ROLETA_ABERTURA_MAX_S
+    assert props["fim"] - props["ini"] <= piloto.ROLETA_ABERTURA_MAX_S
+    assert props["revelar_em"] == 4
     assert props["revelar_em"] <= props["fim"] - 1.0
 
 
@@ -219,3 +220,12 @@ def test_adaptador_sem_roleta_nao_inventa_bloco():
 
     minimo = animado.montar_minimo(_roteiro_adaptador(), dry_run=True)
     assert "roleta" not in minimo
+
+def test_giro_aguarda_nome_completo_sem_confundir_fogo_do_gancho():
+    bloco = {"pergunta": "Fire coils. Would you survive?", "asset": "cobra",
+             "escolhida": {"nome": "Fire Snake"}}
+    palavras = [{"t": t, "ini": i * 0.5, "fim": i * 0.5 + 0.4}
+                for i, t in enumerate("Fire coils Would you survive It's the Fire Snake".split())]
+    props = piloto._props_roleta(bloco, {"palavras": palavras}, 20)
+    assert props["revelar_em"] == palavras[7]["ini"]
+    assert props["fim"] - props["ini"] == 3

@@ -67,6 +67,7 @@ export type Palavra = {
 };
 
 export type Camada = {
+  papel?: string;
   id?: string;
   src: string;
   plano: Plano;

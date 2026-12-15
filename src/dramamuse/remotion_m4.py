@@ -158,6 +158,12 @@ FUNDO_SUFIXO = (
     "with subtle deep blood-crimson accent, atmospheric vertical folklore horror scene, "
     "dark moody vignette, no text, no letters, no border, no watermark"
 )
+REFERENCIA_ESTILO_SUFIXO = (
+    "Use the attached mascot image as a STYLE REFERENCE ONLY (line weight, outline, "
+    "flat colors, shading and cartoon proportions); do NOT copy the boy's identity, "
+    "face, hair, clothes or pose onto monsters, animals, objects or other characters. "
+    "Keep each subject's own identity and appearance as described in the prompt."
+)
 AMEACA_SUFIXO_NEGATIVO = (
     "not cute, not anime, not a doll, no porcelain skin, no big round eyes, no childlike face"
 )
@@ -177,7 +183,11 @@ MAX_APOIO = 2
 # punch (close do proprio recorte ancorado no rosto/topo do bbox do alfa),
 # lado e espelho. Nada de flash nem escurecimento.
 INTERVALO_MAX_SEM_CORTE_S = 3.6
-MARGEM_CORTE_BATIDA = 4
+# Distancia minima do corte interno em relacao a batida (inicio e fim): com 4
+# quadros um corte agendado colava na virada da batida e criava trechos de
+# 7-13 quadros (piscadas). 15 quadros = 0,5 s de tela para cada lado do corte,
+# sem zerar o reenquadro nas batidas curtas (~2 s) do T1.
+MARGEM_CORTE_BATIDA = remotion_tsx.MARGEM_CORTE_BATIDA
 ESPACAMENTO_MIN_CORTE_S = 2.2
 # Tipos de corte em ciclo, alternados para nao repetir o mesmo reenquadro duas
 # vezes seguidas. `punch` corta o proprio PNG (alphaBox fechado no rosto) e
@@ -1212,12 +1222,14 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
     else:
         fg_mask = _mascara_fundo_branco(img)
     fg_mask = _limpar_mascara_alfa(fg_mask)
-    border_mask = fg_mask.filter(ImageFilter.MaxFilter(size=borda_px * 2 + 1))
-    border_mask = border_mask.filter(ImageFilter.GaussianBlur(radius=0.8))
-
+    if borda_px < 0:
+        raise ValueError("borda_px deve ser não negativa")
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    border_layer = Image.new("RGBA", (w, h), (246, 242, 233, 255))
-    canvas.paste(border_layer, (0, 0), border_mask)
+    if borda_px:
+        border_mask = fg_mask.filter(ImageFilter.MaxFilter(size=borda_px * 2 + 1))
+        border_mask = border_mask.filter(ImageFilter.GaussianBlur(radius=0.8))
+        border_layer = Image.new("RGBA", (w, h), (246, 242, 233, 255))
+        canvas.paste(border_layer, (0, 0), border_mask)
     fg_rgba = img.copy()
     fg_rgba.putalpha(fg_mask)
     canvas = Image.alpha_composite(canvas, fg_rgba)
@@ -1286,6 +1298,7 @@ _DIMENSOES_RUNWARE: dict[str, tuple[int, int]] = {
 
 def _gerar_imagem_runware(
     prompt: str, destino: Path, aspect: str, custo: dict | None = None,
+    referencia: str | None = None,
 ) -> None:
     """Chama o Runware (runware:400@2 por padrao) para recortes/fundos em xilogravura."""
     from . import minimax
@@ -1295,9 +1308,15 @@ def _gerar_imagem_runware(
         raise RuntimeError("RUNWARE_API_KEY ausente para gerar os assets do plano visual")
     model = os.getenv("RUNWARE_MODEL", "runware:400@2")
     width, height = _DIMENSOES_RUNWARE.get(aspect, (768, 1344))
+    extras: dict[str, Any] = {}
+    if referencia and aspect != "9:16":
+        # Referencia so em recortes (nunca fundos) e apenas como estilo.
+        if not prompt.startswith("Same character as the reference."):
+            prompt = f"{prompt}, {REFERENCIA_ESTILO_SUFIXO}"
+        extras["referencia"] = referencia
     minimax._gerar_runware(
         prompt, str(destino), key=chaves, model=model, width=width, height=height,
-        custo=custo,
+        custo=custo, **extras,
     )
 
 
@@ -1318,23 +1337,32 @@ def _gerar_imagem_minimax(prompt: str, destino: Path, aspect: str) -> None:
 def _tentar_gerar_imagem(
     prompt: str, destino: Path, aspect: str, *,
     custo: dict | None = None, permitir_minimax: bool = True,
+    referencia: str | None = None,
 ) -> bool:
     """Tenta gerar no provedor ativo (Runware por padrao com fallback MiniMax).
 
     `custo` acumula o gasto Runware (mesmo formato de `custo_runware` do T1).
     `permitir_minimax=False` desliga o fallback pago do MiniMax: o T2 so usa
     MiniMax com ok explicito do Marcos, entao sem Runware a imagem nao sai.
+    `referencia` e o PNG do mascote em data URI, aplicado so em recortes
+    (fundos 9:16 nunca recebem referencia).
     """
     from . import custo as orcamento, minimax
 
     _ULTIMO_PROVEDOR_IMAGEM.set(None)
+    if aspect == "9:16":
+        referencia = None
     provedor = recortes_provedor_ativo()
     if provedor == "runware" and minimax.chaves_runware():
         try:
-            if custo is None:
-                _gerar_imagem_runware(prompt, destino, aspect)
+            if referencia is None:
+                if custo is None:
+                    _gerar_imagem_runware(prompt, destino, aspect)
+                else:
+                    _gerar_imagem_runware(prompt, destino, aspect, custo=custo)
             else:
-                _gerar_imagem_runware(prompt, destino, aspect, custo=custo)
+                _gerar_imagem_runware(
+                    prompt, destino, aspect, custo=custo, referencia=referencia)
             _ULTIMO_PROVEDOR_IMAGEM.set("runware")
             return True
         except orcamento.OrcamentoEsgotado:
@@ -3523,7 +3551,8 @@ def montar_remotion_m4(
                 timeout=600, o_que="converter narração para o Remotion",
             )
 
-        gerar_sfx_procedurais(cache_root / "public/sfx", dur)
+        if modo == "llm":
+            gerar_sfx_procedurais(cache_root / "public/sfx", dur)
         ass_irmao = os.path.splitext(srt)[0] + ".ass"
         captions = converter_srt_para_cues(
             srt, duracao_s=dur, fps=FPS,

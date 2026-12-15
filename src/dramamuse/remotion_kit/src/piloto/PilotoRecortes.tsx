@@ -16,7 +16,17 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
   const cenas = props.cenas ?? [];
   const total = durationInFrames || Math.max(1, Math.ceil((props.duracao_s ?? 1) * fps));
 
-  const cenaLoop = cenas[0];
+  const naTela = (cena: CenaCfg): CenaCfg => {
+    if (!props.roleta || cena.ini >= props.roleta.fim) return cena;
+    const fim = props.roleta.fim;
+    return {
+      ...cena,
+      insercao: cena.insercao?.tipo === "ficha" ? null : cena.insercao,
+      camadas: cena.camadas.map((c) => c.papel === "monstro" || c.id === props.roleta?.asset
+        ? {...c, aparece_em: Math.max(fim, c.aparece_em ?? 0)} : c),
+    };
+  };
+  const cenaLoop = cenas[0] && naTela(cenas[0]);
   const loopS = cenas[cenas.length - 1]?.loop_s ?? 0;
   const loopFrames = Math.max(0, Math.round(loopS * fps));
   const loopFrame = props.loop?.frame ?? 0;
@@ -39,7 +49,7 @@ export const PilotoRecortes: React.FC<PilotoProps> = (props) => {
         const jaRevelada = i === 0 && (props.roleta || props.elenco) && cena.insercao?.tipo === "ficha";
         return (
           <Sequence key={cena.id ?? i} from={from} durationInFrames={duracao + extra} name={cena.id ?? `cena-${i}`}>
-            <Cena cena={jaRevelada ? { ...cena, insercao: null } : cena} estilo={estilo} palavras={props.palavras ?? []} abertura={i === 0} />
+            <Cena cena={naTela(jaRevelada ? { ...cena, insercao: null } : cena)} estilo={estilo} palavras={props.palavras ?? []} abertura={i === 0} />
           </Sequence>
         );
       })}
