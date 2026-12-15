@@ -583,21 +583,32 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
                 ctx = contextvars.copy_context()
                 futuros.append(executor.submit(ctx.run, _tarefa, i, fala, dest))
             pendentes: set[concurrent.futures.Future] = set(futuros)
+            houve_erro = False
             while pendentes:
                 prontos, pendentes = wait(pendentes, return_when=FIRST_EXCEPTION)
-                erros = []
                 for f in prontos:
+                    if not f.cancelled() and f.exception() is not None:
+                        houve_erro = True
+                if houve_erro:
+                    break
+            if houve_erro:
+                # cancela o que ainda nao comecou e espera o que ja esta rodando
+                # terminar, para nao perder um OrcamentoEsgotado levantado durante
+                # o shutdown (ele tem prioridade sobre qualquer outra falha).
+                for f in futuros:
+                    f.cancel()
+                wait(futuros)
+                erros = []
+                for f in futuros:
                     if f.cancelled():
                         continue
                     exc = f.exception()
                     if exc is not None:
                         erros.append(exc)
+                for erro in erros:
+                    if isinstance(erro, OrcamentoEsgotado):
+                        raise erro
                 if erros:
-                    for f in futuros:
-                        f.cancel()
-                    for erro in erros:
-                        if isinstance(erro, OrcamentoEsgotado):
-                            raise erro
                     raise erros[0]
             resultados = [f.result() for f in futuros]
         finally:
@@ -735,6 +746,7 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
     resolve para a voz Gemini do personagem (ou a padrao, quando ausente)."""
     retries = 0
     retries_lock = threading.Lock()
+    orcamento_esgotado = threading.Event()
 
     def _um(i: int, fala: str, dest: str) -> tuple[list[dict], float]:
         nonlocal retries
@@ -744,17 +756,23 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         try:
             marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
         except OrcamentoEsgotado:
+            orcamento_esgotado.set()
             raise
         except Exception as e:
             with retries_lock:
-                pode_repetir = retries < RETRIES_CENA_MAX
+                pode_repetir = (retries < RETRIES_CENA_MAX
+                                and not orcamento_esgotado.is_set())
                 if pode_repetir:
                     retries += 1
             if not pode_repetir:
                 raise
             print(f"Gemini TTS falhou na cena {i} ({type(e).__name__}: {redigir(str(e))[:120]}), "
                   "repetindo...", flush=True)
+            if orcamento_esgotado.is_set():
+                raise
             time.sleep(PAUSA_RETRY_S)
+            if orcamento_esgotado.is_set():
+                raise
             marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
         if i == 1 and cortar_silencio_inicial(dest):  # 1a fala no frame 0 (<= 0,3 s)
             dur = duracao_audio(dest)

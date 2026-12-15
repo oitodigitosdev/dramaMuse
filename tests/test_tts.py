@@ -239,3 +239,69 @@ def test_sintetizar_gemini_orcamento_nao_consome_retry(tmp_path, monkeypatch):
         tts._sintetizar_gemini(["unica"], str(tmp_path), None)
 
     assert chamadas == [1]
+
+
+def test_coletar_falha_comum_antes_prioriza_orcamento_sem_fallback_edge(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_TTS_WORKERS", raising=False)
+    monkeypatch.setattr(tts, "RETRIES_CENA_MAX", 0)
+    monkeypatch.setattr(tts.tts_gemini, "disponivel", lambda: True)
+    monkeypatch.setattr(tts, "_concatenar", lambda partes, pasta: "narracao.mp3")
+    monkeypatch.setattr(tts, "_sintetizar_edge", lambda *a, **k: (_ for _ in ()).throw(
+        AssertionError("nao deveria cair no fallback edge")))
+
+    falas = ["a", "b", "c"]
+    comecou = threading.Event()
+    liberar_orcamento = threading.Event()
+    real_wait = tts.wait
+
+    def wait_espiao(fs, **kw):
+        prontos, pendentes = real_wait(fs, **kw)
+        if (kw.get("return_when") is tts.FIRST_EXCEPTION
+                and any(not f.cancelled() and f.exception() is not None for f in prontos)):
+            liberar_orcamento.set()
+        return prontos, pendentes
+
+    monkeypatch.setattr(tts, "wait", wait_espiao)
+
+    def cena_com_falha(cena, dest, voz=None, primeira=True):
+        if cena.id == 2:
+            comecou.set()
+            liberar_orcamento.wait(5)
+            raise tts.OrcamentoEsgotado("sem saldo")
+        comecou.wait(5)
+        raise RuntimeError(f"falha comum {cena.id}")
+
+    monkeypatch.setattr(tts, "_gemini_cena", cena_com_falha)
+
+    with pytest.raises(tts.OrcamentoEsgotado):
+        tts._sintetizar_en(falas, str(tmp_path), "en-US-ChristopherNeural")
+
+
+def test_sintetizar_gemini_cena_em_andamento_nao_repete_apos_orcamento(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_TTS_WORKERS", raising=False)
+    monkeypatch.setattr(tts.time, "sleep", lambda *_a: (_ for _ in ()).throw(
+        AssertionError("nao deveria esperar para repetir")))
+    monkeypatch.setattr(tts, "_concatenar", lambda partes, pasta: "narracao.mp3")
+    falas = ["a", "b", "c"]
+    barreira = threading.Barrier(len(falas), timeout=5)
+    esgotou = threading.Event()
+    chamadas = {i: 0 for i in range(1, len(falas) + 1)}
+    trava = threading.Lock()
+
+    def cena(cena, dest, voz=None, primeira=True):
+        with trava:
+            chamadas[cena.id] += 1
+        barreira.wait()
+        if cena.id == 1:
+            esgotou.set()
+            raise tts.OrcamentoEsgotado("sem saldo")
+        esgotou.wait(5)
+        threading.Event().wait(0.05)  # deixa a cena 1 marcar o evento interno
+        raise RuntimeError("falha simulada")
+
+    monkeypatch.setattr(tts, "_gemini_cena", cena)
+
+    with pytest.raises(tts.OrcamentoEsgotado):
+        tts._sintetizar_gemini(falas, str(tmp_path), None)
+
+    assert chamadas == {1: 1, 2: 1, 3: 1}
