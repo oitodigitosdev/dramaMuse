@@ -1205,7 +1205,10 @@ def normalizar_loudness(caminho: str | Path, contrato=None) -> str:
             timeout=TIMEOUT_LOUDNORM_S)
         subprocess.run(
             ["ffmpeg", "-y", "-v", "error", "-i", str(caminho),
-             "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy", "-af", filtro,
+             # O vídeo determina o fim. O AAC pode sobrar após o loudnorm e
+             # o apad evita perder quadros se o último pacote de áudio for curto.
+             "-map", "0:v:0", "-map", "0:a:0", "-c:v", "copy",
+             "-af", filtro + ",apad", "-shortest",
              *render.ARGS_MP4_MUX, str(tmp)],
             check=True, capture_output=True, text=True, timeout=TIMEOUT_LOUDNORM_S)
         os.replace(tmp, caminho)

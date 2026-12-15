@@ -733,11 +733,11 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error",
          "-f", "lavfi", "-i", "color=c=0x202020:s=160x284:r=30:d=3",
-         "-f", "lavfi", "-i", "aevalsrc=0.02*sin(2*PI*220*t):s=48000:d=3",
+         "-f", "lavfi", "-i", "aevalsrc=0.02*sin(2*PI*220*t):s=48000:d=3.3",
          "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-preset", "ultrafast",
          "-pix_fmt", "yuv420p", "-colorspace", "bt470bg",
          "-color_primaries", "bt470bg", "-color_trc", "gamma28",
-         "-c:a", "aac", "-ar", "48000", "-shortest",
+         "-c:a", "aac", "-ar", "48000",
          str(mp4)], check=True)
 
     contrato = perfil("en_folclore")
@@ -752,6 +752,11 @@ def test_normalizar_loudness_entrega_faixa_sem_reencodar_video(tmp_path):
     assert contrato.lufs[0] <= medido <= contrato.lufs[1]
     assert _md5_video(mp4) == video_antes
     assert _cor_video(mp4) == cor_antes
+    duracoes = subprocess.check_output([
+        "ffprobe", "-v", "error", "-show_entries", "stream=duration",
+        "-of", "csv=p=0", str(mp4)], text=True)
+    video, audio = map(float, duracoes.split())
+    assert abs(video - audio) < 1 / 30
 
 
 def test_slug_do_episodio_ignora_a_pasta_de_staging():
