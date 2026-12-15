@@ -1,8 +1,10 @@
 """Testes unitarios das otimizacoes do --verificar (sem render real)."""
+import shutil
 import subprocess
 import threading
 
-from PIL import Image
+import pytest
+from PIL import Image, ImageDraw, ImageFont
 
 from dramamuse import audiovisual, verificar
 from dramamuse.audiovisual import PoliticaAV, medir
@@ -106,7 +108,7 @@ def test_checar_legenda_visivel_equivalente_ao_criterio_de_pixels():
         assert verificar._checar_legenda_visivel(quadro) is _legenda_referencia(quadro)
 
 
-def test_texto_gancho_ja_roda_so_ocr_bruto(monkeypatch):
+def test_texto_gancho_usa_mascara_quando_bruto_falha(monkeypatch):
     chamadas = []
 
     def ocr_falso(imagem):
@@ -116,11 +118,27 @@ def test_texto_gancho_ja_roda_so_ocr_bruto(monkeypatch):
     monkeypatch.setattr(audiovisual, "_quadro", lambda *_: Image.new("RGB", (200, 300)))
     monkeypatch.setattr(audiovisual, "_ocr", ocr_falso)
     r = audiovisual._texto("x.mp4", 1.0, "THE DOOR", True, PoliticaAV())
-    assert len(chamadas) == 1
+    assert len(chamadas) > 1  # gancho tambem tenta as mascaras quando o bruto falha
     assert r["ocr"] == "bruto" and not r["texto_presente"]
     chamadas.clear()
     audiovisual._texto("x.mp4", 1.0, "THE DOOR", False, PoliticaAV())
     assert len(chamadas) > 1  # legenda karaoke ainda tenta as mascaras
+
+
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="tesseract ausente")
+def test_gancho_creme_sobre_fundo_listrado_e_detectado(monkeypatch):
+    quadro = Image.new("RGB", (1080, 1920), (18, 22, 35))
+    desenho = ImageDraw.Draw(quadro)
+    for y in range(0, 1920, 24):
+        cor = (60 + (y // 24) % 5 * 20, 30 + (y // 24) % 3 * 25, 70 + (y // 24) % 7 * 15)
+        desenho.rectangle((0, y, 1080, y + 11), fill=cor)
+    fonte = ImageFont.truetype(
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 150)
+    desenho.text((110, 240), "THE DOOR", font=fonte, fill=(245, 235, 195),
+                 stroke_width=2, stroke_fill=(10, 10, 10))
+    monkeypatch.setattr(audiovisual, "_quadro", lambda *_: quadro)
+    r = audiovisual._texto("x.mp4", 0.2, "THE DOOR", True, PoliticaAV())
+    assert r["texto_presente"] and r["legibilidade_geometrica"], r
 
 
 def test_titulo_fora_do_frame0_paralelo_reporta_menor_tempo(monkeypatch, tmp_path):
@@ -249,16 +267,18 @@ def test_medir_paralelo_preserva_ordem_das_amostras_de_movimento(monkeypatch, tm
 
 
 def test_medir_tomada_com_falha_mantem_inicio_real_da_seguinte(monkeypatch, tmp_path):
-    chamadas = 0
+    chamadas = []
+    falhou = False
     lock = threading.Lock()
 
-    def quadro_falso(_mp4, _tempo):
-        nonlocal chamadas
+    def quadro_falso(_mp4, tempo):
+        nonlocal falhou
         with lock:
-            chamadas += 1
-            primeira = chamadas == 1
-        if primeira:
-            raise OSError("falha")
+            chamadas.append(tempo)
+            # Falha no instante da primeira tomada, nao na primeira thread do lock.
+            if abs(tempo - 0.4) < 1e-6 and not falhou:
+                falhou = True
+                raise OSError("falha")
         return Image.new("RGB", (100, 100), (10, 10, 10))
 
     monkeypatch.setattr(audiovisual, "_quadro", quadro_falso)
@@ -269,3 +289,8 @@ def test_medir_tomada_com_falha_mantem_inicio_real_da_seguinte(monkeypatch, tmp_
     check = next(c for c in checks if c.nome == "movimento_no_mp4")
     assert "erros=OSError" in check.valor
     assert [a["inicio_s"] for a in detalhes["amostras_movimento"]] == [0.0]
+    amostra = detalhes["amostras_movimento"][0]
+    assert amostra["tempos_s"] == pytest.approx([0.4, 1.0, 1.6])
+    # A segunda tomada rodou otimista em 2.4..3.6 e foi reexecutada no inicio real.
+    assert 2.4 in chamadas
+    assert sum(1 for t in chamadas if abs(t - 1.0) < 1e-9) == 1

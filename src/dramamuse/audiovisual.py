@@ -155,9 +155,7 @@ def _texto(mp4: str, tempo: float, esperado: str, gancho: bool,
     base = int(altura * 0.55) if gancho else int(altura * FAIXA_LEGENDA[1])
     recorte = quadro.crop((0, topo, largura, base))
     bruto = _medir_texto(_ocr(recorte), tempo, esperado, gancho, altura, politica)
-    # Gancho e texto grande da capa no topo, nao legenda karaoke: o passe bruto
-    # basta; as mascaras de cor de legenda so fazem sentido para legenda.
-    if gancho or (bruto["texto_presente"] and bruto["legibilidade_geometrica"]):
+    if bruto["texto_presente"] and bruto["legibilidade_geometrica"]:
         return {**bruto, "ocr": "bruto"}
     # Luz de cena na cor da enfase (LED carmim) cola um glifo na palavra.
     # A mascara amarela/branca ja tem a legenda; a enfase so entra se ela falhar.
