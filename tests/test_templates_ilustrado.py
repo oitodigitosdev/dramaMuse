@@ -4,12 +4,22 @@ Tudo offline: o roteiro nativo e as etapas pesadas dos pilotos (narração,
 imagens, props, render) são substituídos por fakes, sem rede, ffmpeg ou Node.
 """
 import json
+import tempfile
 import types
 from pathlib import Path
 
 import pytest
 
 from dramamuse.templates import ilustrado
+
+
+@pytest.fixture
+def remotion_dir(monkeypatch):
+    base = Path.home() / "agentes-tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=base) as raiz:
+        monkeypatch.setenv("DRAMAMUSE_REMOTION_DIR", raiz)
+        yield Path(raiz)
 
 
 def _palavras(n: int = 6) -> list[dict]:
@@ -213,7 +223,7 @@ def _kit_falso(tmp_path: Path, template: str) -> Path:
     ("atlas", "remotion_t4", "AtlasT4", "public/atlas/voz.mp3"),
 ])
 def test_render_monta_kit_finaliza_audio_e_publica_short(
-    tmp_path, monkeypatch, template, renderer, composicao, audio,
+    tmp_path, monkeypatch, remotion_dir, template, renderer, composicao, audio,
 ):
     _instalar(monkeypatch, template, geradas=1)
     trilha = tmp_path / "trilha.mp3"
@@ -223,8 +233,6 @@ def test_render_monta_kit_finaliza_audio_e_publica_short(
 
     kit_origem = _kit_falso(tmp_path, template)
     monkeypatch.setattr(remotion_m4, "KIT_DIR", kit_origem)
-    monkeypatch.setattr(remotion_m4, "raiz_workspace_remotion",
-                        lambda: tmp_path.parent / (tmp_path.name + "-workspace"))
     # O env só vale em dry-run: aqui o vídeo tem de sair mesmo assim.
     monkeypatch.setenv(ilustrado.ENV_SO_PROPS, "1")
 
@@ -276,14 +284,14 @@ def test_render_monta_kit_finaliza_audio_e_publica_short(
     assert (tmp_path / "legendas.srt").is_file()
 
 
-def test_render_vazio_preserva_short_anterior(tmp_path, monkeypatch):
+def test_render_vazio_preserva_short_anterior(
+    tmp_path, monkeypatch, remotion_dir,
+):
     _instalar(monkeypatch, "ficha")
     from dramamuse import remotion_executor, remotion_m4
 
     kit_origem = _kit_falso(tmp_path, "ficha")
     monkeypatch.setattr(remotion_m4, "KIT_DIR", kit_origem)
-    monkeypatch.setattr(remotion_m4, "raiz_workspace_remotion",
-                        lambda: tmp_path.parent / (tmp_path.name + "-workspace"))
     # O executor "renderiza" sem gravar nada no destino.
     monkeypatch.setattr(
         remotion_executor, "executar_render",

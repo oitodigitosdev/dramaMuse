@@ -110,3 +110,4 @@ def montar(template: str, roteiro: dict, pasta_cache: Path, dry_run: bool) -> di
         else:
             artifacts.atomic_json(destino, {"chave": chave, "arte": arte})
             return plano
+    raise ValueError(f"direção de {template} inválida: tentativas esgotadas")

@@ -331,11 +331,13 @@ def formato_para_prompt(escolha, template_video: str | None = None) -> dict:
     """Dados editoriais do catalogo para o prompt do roteiro avulso/piloto."""
     canonica = validar_escolha(escolha, template_video=template_video)
     template = obter(canonica["template"])
+    duracoes: dict[str | None, tuple[float, float] | None] = {
+        "atlas": (61, 72), "ficha": (56, 67)}
     return {
         "template": template.id,
         "nome": template.nome,
         "versao": template.versao,
-        "duracao_s": {"atlas": (61, 72), "ficha": (56, 67)}.get(template_video, template.duracao_s),
+        "duracao_s": duracoes.get(template_video, template.duracao_s),
         "batidas": list(template.batidas),
         "variantes": dict(canonica["variantes"]),
     }
@@ -343,7 +345,8 @@ def formato_para_prompt(escolha, template_video: str | None = None) -> dict:
 
 def palavras_por_minuto(variantes: dict) -> int:
     """Ritmo editorial para estimativas. A duração real depende da voz."""
-    return {"atmosferico": 80, "rapido": 140}.get(variantes.get("ritmo"), 155)
+    ritmos: dict[str | None, int] = {"atmosferico": 80, "rapido": 140}
+    return ritmos.get(variantes.get("ritmo"), 155)
 
 
 def alvo_palavras(formato: dict) -> tuple[int, int] | None:

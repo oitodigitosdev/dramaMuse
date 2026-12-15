@@ -855,7 +855,7 @@ def test_elenco_cabe_no_plano_geral_e_foco_acompanha_criatura(aspectos):
         assert not f["silhueta"]
         assert f["y"] - f["altura"] >= 0.14
     assert all(0.05 <= esq < direita <= 0.95 for esq, direita in caixas)
-    assert all(a[1] < b[0] for a, b in zip(caixas, caixas[1:]))
+    assert all(a[1] < b[0] for a, b in zip(caixas, caixas[1:], strict=False))
     assert {plano["alvo"] for plano in cena["planos"]} == {None, *(f["id"] for f in figuras)}
 
 

@@ -15,6 +15,7 @@ import shutil
 import stat
 import tempfile
 import time
+from typing import TypedDict
 
 from . import abertura
 from . import alinhamento
@@ -1044,10 +1045,15 @@ def _ritmo_piloto(roteiro: dict) -> int | None:
     return roteiros_registro.palavras_por_minuto(escolha.get("variantes") or {})
 
 
+class _ExtrasTts(TypedDict, total=False):
+    vozes: list[str | None]
+    ppm: int
+
+
 def _etapa_tts(pasta: str, roteiro: dict, estilos: list | None, *,
                ct, voz: str | None, dry_run: bool) -> tuple[dict, dict, list | None]:
     """Narra uma vez, sem reescrever o roteiro nem acelerar o áudio."""
-    extras = {}
+    extras: _ExtrasTts = {}
     vozes = vozes_personagem(roteiro, ct)
     if vozes is not None:
         extras["vozes"] = vozes

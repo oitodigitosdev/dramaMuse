@@ -554,7 +554,7 @@ def _conferir_composicao(manifesto: dict, roteiro: dict, dur: float, eventos: li
           and bool(manifesto.get("trilha")) and bool(eventos) and bool(falado)
           and falado == legendado and 0 <= eventos[0][0] < 0.5
           and dur - 2 <= eventos[-1][1] <= dur + 0.15)
-    if ok:
+    if ok and isinstance(metricas, dict):
         try:
             ok = (abs(float(metricas["duracao_s"]) - dur) < 0.2
                   and (int(metricas["cenas"]) in (7, 8) if nome == "atlas"
@@ -1252,8 +1252,11 @@ def _meta_do_roteiro(roteiro: dict) -> tuple[float, float] | None:
     formato = roteiro.get("roteiro_template")
     if not isinstance(formato, dict):
         return None
+    template_id = formato.get("template")
+    if not isinstance(template_id, str):
+        return None
     try:
-        return registro.obter(formato.get("template")).duracao_s
+        return registro.obter(template_id).duracao_s
     except ValueError:
         return None  # Episódio histórico fora do catálogo atual.
 

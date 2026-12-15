@@ -224,7 +224,7 @@ def _validar_top5(roteiro: dict, variantes: dict[str, str],
             _exigir(_contem(texto, valor),
                     f"{onde}: card {i} nao diz `{campo}`")
         medos.append(medo)
-    _exigir(all(a < b for a, b in zip(medos, medos[1:])),
+    _exigir(all(a < b for a, b in zip(medos, medos[1:], strict=False)),
             f"{onde}: os cards precisam vir em ordem crescente de medo")
     _exigir(falas[-2]["beat"] == "card_final" and medos[-1] == max(medos),
             f"{onde}: o ultimo card precisa ser o mais forte")
@@ -403,7 +403,7 @@ def _cenas(roteiro: dict) -> list[dict]:
     _exigir(isinstance(planos, list) and len(planos) == len(partes),
             "forneça um par de planos por cena")
     cenas = []
-    for numero, ((beat, fala), par) in enumerate(zip(partes, planos), 1):
+    for numero, ((beat, fala), par) in enumerate(zip(partes, planos, strict=False), 1):
         _exigir(isinstance(par, list) and len(par) == 2
                 and all(isinstance(item, str) and item.strip() for item in par),
                 f"cena {numero} exige dois planos descritos")

@@ -39,8 +39,8 @@ def _variante(tmp_path: Path, **mudancas) -> Path:
 
 
 def _rodar(roteiro: Path, saida: Path) -> dict:
-    resultado = piloto.executar(roteiro, saida, dry_run=True, so_props=True,
-                                estilos=("recortes",))
+    piloto.executar(roteiro, saida, dry_run=True, so_props=True,
+                    estilos=("recortes",))
     return json.loads(
         (saida / "props_recortes.json").read_text(encoding="utf-8"))
 

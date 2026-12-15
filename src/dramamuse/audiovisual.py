@@ -325,7 +325,7 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
     try:
         tempos_lote = _tempos_visiveis(tomadas)
         if tempos_lote:
-            miniaturas = dict(zip(tempos_lote, _miniaturas_lote(mp4, tempos_lote)))
+            miniaturas = dict(zip(tempos_lote, _miniaturas_lote(mp4, tempos_lote), strict=False))
     except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RuntimeError):
         miniaturas = {}
     for tomada in tomadas:

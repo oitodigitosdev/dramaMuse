@@ -59,6 +59,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 from ..contrato import perfil_ativo
 
@@ -279,6 +280,13 @@ def _resumo_da_biblioteca(roteiro: dict) -> str:
 
 
 def _prompt_usuario(roteiro: dict, *, roleta: bool = False) -> str:
+    formato = (roteiro.get("roteiro_template") or {}).get("template")
+    respostas_formato: dict[str | None, str] = {
+        "top5": "Create exactly five distinct monster cutouts, one per legend in their spoken order. "
+                "Include each proper name in nomes. Give each legend its own scene.\n",
+        "duelo": "Create exactly two monster cutouts, one per contender. Include both proper names "
+                 "in nomes. A mounted rider and mount form one cutout, never two separate layers.\n",
+    }
     fonte = {
         "titulo": roteiro.get("titulo", ""),
         "cenas": [{"id": f"c{i:02d}", "fala": c.get("fala", "")}
@@ -286,13 +294,8 @@ def _prompt_usuario(roteiro: dict, *, roleta: bool = False) -> str:
     }
     return (
         "Convert the ENGLISH SCRIPT below into the minimal T2 script.\n\n"
-        + _regras(piloto=(roteiro.get("roteiro_template") or {}).get("template")
-                  not in (None, "espelho"), roleta=roleta)
-        + {"top5": "Create exactly five distinct monster cutouts, one per legend in their spoken order. "
-                    "Include each proper name in nomes. Give each legend its own scene.\n",
-           "duelo": "Create exactly two monster cutouts, one per contender. Include both proper names "
-                    "in nomes. A mounted rider and mount form one cutout, never two separate layers.\n",
-           }.get((roteiro.get("roteiro_template") or {}).get("template"), "")
+        + _regras(piloto=formato not in (None, "espelho"), roleta=roleta)
+        + respostas_formato.get(formato, "")
         + _resumo_da_biblioteca(roteiro)
         + "\nSOLVED EXAMPLE (same shape as `piloto/silbon_minimo.json`, without "
         "the `template` field):\n"
@@ -507,7 +510,7 @@ def _criatura_valida(entrada) -> dict | None:
             and isinstance(nome, str) and nome.strip()
             and isinstance(sujeito, str) and sujeito.strip()):
         return None
-    criatura = {"id": cid.strip(), "nome": nome.strip(), "sujeito": sujeito}
+    criatura: dict[str, Any] = {"id": cid.strip(), "nome": nome.strip(), "sujeito": sujeito}
     if isinstance(entrada.get("epiteto"), str):
         criatura["epiteto"] = entrada["epiteto"]
     if isinstance(entrada.get("nomes"), list):
@@ -537,8 +540,8 @@ def _criatura_do_monstro(monstro: dict) -> dict:
                 break
     if not nome:
         nome = str(monstro.get("id") or "The Creature").replace("_", " ").title()
-    criatura = {"id": str(monstro["id"]), "nome": nome,
-                "sujeito": str(monstro["sujeito"])}
+    criatura: dict[str, Any] = {"id": str(monstro["id"]), "nome": nome,
+                                "sujeito": str(monstro["sujeito"])}
     if ficha:
         criatura["ficha"] = copy.deepcopy(ficha)
         if isinstance(ficha.get("subtitulo"), str) and ficha["subtitulo"].strip():
@@ -584,7 +587,8 @@ def _com_roleta(minimo: dict, roteiro: dict) -> dict:
         raise ValueError(
             "roleta exige o asset `monstro` do roteiro aprovado para a roda")
 
-    origem = roteiro.get("roleta") if isinstance(roteiro.get("roleta"), dict) else {}
+    roleta_origem = roteiro.get("roleta")
+    origem: dict[str, Any] = roleta_origem if isinstance(roleta_origem, dict) else {}
     real_minimo = _criatura_do_monstro(monstro)
     real = real_minimo
     # Quando o roteiro aprovado já cataloga a criatura da noite, ela manda: o
@@ -721,6 +725,7 @@ def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None,
             from .. import recuperacao as rec
             raise rec.Permanente(
                 f"roteiro mínimo reprovado após 2 tentativas: {ultimo_erro}") from ultimo_erro
+    assert minimo is not None
     if roleta:
         minimo = _com_roleta(minimo, roteiro)
         PILOTO._validar_roteiro_minimo(minimo)
@@ -1154,7 +1159,7 @@ def _escrever_legendas(pasta: Path, resultado: dict) -> str | None:
     return subs.escrever_srt(frases, str(destino), preagrupadas=True)
 
 
-QUANTIDADE_ELENCO = {"top5": 5, "duelo": 2}
+QUANTIDADE_ELENCO: dict[str | None, int] = {"top5": 5, "duelo": 2}
 
 
 def _elenco(roteiro: dict, minimo: dict, props: dict | None = None) -> dict | None:
@@ -1166,7 +1171,7 @@ def _elenco(roteiro: dict, minimo: dict, props: dict | None = None) -> dict | No
     monstros = {a["id"]: a for a in minimo["assets"]
                 if a["papel"] == "monstro" and not a["id"].endswith("_rosto")}
     texto = " ".join(c["fala"] for c in roteiro["cenas"])
-    figuras = {}
+    figuras: dict[Any, dict[str, Any]] = {}
     for i, cena in enumerate((props if props is not None else minimo)["cenas"]):
         camadas = (cena["camadas"] if props is not None else
                    [{"id": chave} for chave in cena.get("presentes", [])])
@@ -1178,7 +1183,7 @@ def _elenco(roteiro: dict, minimo: dict, props: dict | None = None) -> dict | No
                          if isinstance(n, str) and n[:1].isupper() and "_" not in n
                          and n.lower() not in ("he", "she", "it", "his", "her", "its", "they")
                          and re.search(r"\b" + re.escape(n) + r"\b", texto)), None)
-            if not nome or len(nome) > 36 or any(
+            if not nome or not isinstance(nome, str) or len(nome) > 36 or any(
                     f["nome"].casefold() == nome.casefold() for f in figuras.values()):
                 return None
             if formato == "top5" and any(f["cena"] == i for f in figuras.values()):
@@ -1403,7 +1408,7 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
 
     opcoes = {}
     formato = (roteiro.get("roteiro_template") or {}).get("template")
-    if formato in QUANTIDADE_ELENCO or formato == "pesadelo":
+    if isinstance(formato, str) and (formato in QUANTIDADE_ELENCO or formato == "pesadelo"):
         from ..roteiros import registro
         opcoes["duracao_formato"] = registro.obter(formato).duracao_s
     try:
