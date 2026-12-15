@@ -491,12 +491,28 @@ def test_montar_tomadas_com_sfx_e_capa_nao_colide_indices(monkeypatch, tmp_path)
 
 def test_escapar_caminho_ass_para_filtro_ffmpeg():
     caminho = r"/pasta/a,b[1];c'd:e\f.ass"
-    esperado = r"/pasta/a\,b\[1\]\;c\'d\:e\\f.ass"
+    esperado = r"/pasta/a\,b\[1\]\;c\\\'d\\:e\\\\f.ass"
     assert render._escapar_caminho_filtro(caminho) == esperado
     assert render._escapar_caminho_filtro("/pasta/simples.ass") == "/pasta/simples.ass"
     filtro = render._filtro_final(2, caminho)
     assert "[0:v]ass=" + esperado + "[leg];" in filtro
     assert "[2:v]scale=" in filtro
+
+
+@pytest.mark.parametrize("nome", ["a:b.ass", "d'agua.ass", "virgula,ebarra;a[1].ass"])
+def test_ffmpeg_real_abre_ass_com_caminho_escapado(tmp_path, nome):
+    ass = tmp_path / nome
+    ass.write_text(ASS_MINIMO, encoding="utf-8")
+    saida = tmp_path / "saida.png"
+    filtro = f"ass={render._escapar_caminho_filtro(str(ass))}"
+    r = subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+         "-i", "color=c=black:s=64x64:d=0.2", "-vf", filtro,
+         "-frames:v", "1", str(saida)],
+        capture_output=True, text=True,
+    )
+    assert r.returncode == 0, r.stderr
+    assert saida.exists() and saida.stat().st_size > 0
 
 
 def test_montar_usa_presets_e_funde_capa_na_passada_final(monkeypatch, tmp_path):

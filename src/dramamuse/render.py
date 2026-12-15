@@ -102,13 +102,24 @@ def _workers_render() -> int:
     return valor if valor >= 1 else MAX_WORKERS_RENDER
 
 
-_CARACTERES_ESPECIAIS_FILTRO = set("\\:'[],;")
+# O FFmpeg desescapa o argumento do filtro em DOIS niveis (libavfilter):
+# primeiro o parser do filtergraph e depois o parser de opcoes do filtro.
+# Cada nivel consome uma barra invertida, entao os especiais de cada nivel
+# precisam ser escapados duas vezes quando atravessam os dois.
+_ESPECIAIS_OPCAO_FILTRO = set("\\:'")
+_ESPECIAIS_GRAFO_FILTRO = set("\\'[],;")
+
+
+def _escapar_nivel_filtro(texto: str, especiais: set[str]) -> str:
+    return "".join(f"\\{c}" if c in especiais else c for c in texto)
 
 
 def _escapar_caminho_filtro(caminho: str) -> str:
-    """Escapa um caminho para ser usado como argumento de filtro do ffmpeg."""
-    return "".join(f"\\{c}" if c in _CARACTERES_ESPECIAIS_FILTRO else c
-                   for c in caminho)
+    """Escapa um caminho para o filtro `ass=` (dois niveis do libavfilter)."""
+    return _escapar_nivel_filtro(
+        _escapar_nivel_filtro(caminho, _ESPECIAIS_OPCAO_FILTRO),
+        _ESPECIAIS_GRAFO_FILTRO,
+    )
 
 
 def _filtro_final(idx_capa: int, ass_path: str) -> str:
