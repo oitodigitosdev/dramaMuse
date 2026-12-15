@@ -773,7 +773,11 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
             time.sleep(PAUSA_RETRY_S)
             if orcamento_esgotado.is_set():
                 raise
-            marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
+            try:
+                marcas = _gemini_cena(cena, dest, voz=voz_cena, primeira=i == 1)
+            except OrcamentoEsgotado:
+                orcamento_esgotado.set()
+                raise
         if i == 1 and cortar_silencio_inicial(dest):  # 1a fala no frame 0 (<= 0,3 s)
             dur = duracao_audio(dest)
             _registrar_duracao(dest, dur)

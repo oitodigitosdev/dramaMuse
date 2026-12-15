@@ -305,3 +305,33 @@ def test_sintetizar_gemini_cena_em_andamento_nao_repete_apos_orcamento(tmp_path,
         tts._sintetizar_gemini(falas, str(tmp_path), None)
 
     assert chamadas == {1: 1, 2: 1, 3: 1}
+
+
+def test_sintetizar_gemini_orcamento_no_retry_impede_outra_cena_de_repetir(tmp_path, monkeypatch):
+    monkeypatch.delenv("DRAMAMUSE_TTS_WORKERS", raising=False)
+    monkeypatch.setattr(tts.time, "sleep", lambda *_a: None)
+    monkeypatch.setattr(tts, "_concatenar", lambda partes, pasta: "narracao.mp3")
+    falas = ["a", "b"]
+    chamadas = {1: 0, 2: 0}
+    trava = threading.Lock()
+    retry_orcamento = threading.Event()
+
+    def cena(cena, dest, voz=None, primeira=True):
+        with trava:
+            chamadas[cena.id] += 1
+            n = chamadas[cena.id]
+        if cena.id == 1 and n == 1:
+            raise RuntimeError("falha comum")
+        if cena.id == 1:
+            retry_orcamento.set()
+            raise tts.OrcamentoEsgotado("sem saldo no retry")
+        retry_orcamento.wait(5)
+        threading.Event().wait(0.05)
+        raise RuntimeError("falha simulada na cena 2")
+
+    monkeypatch.setattr(tts, "_gemini_cena", cena)
+
+    with pytest.raises(tts.OrcamentoEsgotado):
+        tts._sintetizar_gemini(falas, str(tmp_path), None)
+
+    assert chamadas == {1: 2, 2: 1}
