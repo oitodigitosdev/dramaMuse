@@ -690,9 +690,11 @@ def validar_roteiro(roteiro: dict) -> None:
             if camada.get("z") is not None:
                 _exigir(_numero(camada["z"]),
                         f"cena {cid}: `z` não numérico em {aid!r}")
-            for chave in ("aparece_na_palavra", "sai_na_palavra"):
-                _validar_palavra(cid, cena["fala"], f"camada {chave}", camada.get(chave),
-                                 camada.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "camada aparece_na_palavra",
+                             camada.get("aparece_na_palavra"), camada.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "camada sai_na_palavra",
+                             camada.get("sai_na_palavra"), camada.get("sai_ocorrencia",
+                                                                         camada.get("ocorrencia")))
 
         mascote = cena.get("mascote")
         if mascote is not None:
@@ -708,9 +710,11 @@ def validar_roteiro(roteiro: dict) -> None:
                         f"cena {cid}: entrada inválida no mascote")
             if mascote.get("z") is not None:
                 _exigir(_numero(mascote["z"]), f"cena {cid}: `z` não numérico no mascote")
-            for chave in ("aparece_na_palavra", "sai_na_palavra"):
-                _validar_palavra(cid, cena["fala"], f"mascote {chave}",
-                                 mascote.get(chave), mascote.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "mascote aparece_na_palavra",
+                             mascote.get("aparece_na_palavra"), mascote.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "mascote sai_na_palavra",
+                             mascote.get("sai_na_palavra"), mascote.get("sai_ocorrencia",
+                                                                         mascote.get("ocorrencia")))
 
         camera = cena.get("camera")
         _exigir(isinstance(camera, dict), f"cena {cid}: `camera` ausente")
@@ -4949,10 +4953,16 @@ def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str,
             if _juiz_aprovou(qa_por_pose.get(pose)):
                 poses[pose] = arquivo
                 continue
-            nota = _nota_do_juiz(qa_por_pose.get(pose))
+            resultado_qa = qa_por_pose.get(pose)
+            nota = _nota_do_juiz(resultado_qa)
+            if isinstance(resultado_qa, dict) and resultado_qa.get("defeito") is True:
+                motivo = "defeito concreto"
+            elif nota is None:
+                motivo = "nota ausente ou inválida"
+            else:
+                motivo = f"nota {nota:g} < {NOTA_MINIMA_ESTILO:g}"
             print(f"aviso: biblioteca: {aid}: pose {pose} reprovada no juiz de "
-                  f"estilo (nota {nota:g} < {NOTA_MINIMA_ESTILO:g}); "
-                  "não importada", file=sys.stderr, flush=True)
+                  f"estilo ({motivo}); não importada", file=sys.stderr, flush=True)
         if not poses:
             continue
         tipo_bib = _tipo_de_biblioteca(asset)
@@ -5736,7 +5746,7 @@ def _camada_props(camada: dict, aspecto: float, palavras: list[dict] | None = No
     if aparece is not None:
         props["aparece_em"] = round(float(aparece), 3)
     sai = _tempo_palavra(palavras, camada.get("sai_na_palavra"),
-                         int(camada.get("ocorrencia") or 1))
+                         int(camada.get("sai_ocorrencia", camada.get("ocorrencia")) or 1))
     if sai is not None:
         props["sai_em"] = round(sai, 3)
     if camada.get("olhos_brilham") is not None:
@@ -5800,7 +5810,7 @@ def _mascote_props(mascote: dict | None, aspectos_mascote: dict[str, float],
     if aparece is not None:
         props["aparece_em"] = round(aparece, 3)
     sai = _tempo_palavra(palavras, mascote.get("sai_na_palavra"),
-                         int(mascote.get("ocorrencia") or 1))
+                         int(mascote.get("sai_ocorrencia", mascote.get("ocorrencia")) or 1))
     if sai is not None:
         props["sai_em"] = round(sai, 3)
     return props

@@ -457,3 +457,24 @@ def test_ficha_tem_ocorrencias_independentes_para_entrada_e_saida(saida):
     cartao = cena["insercao"]
     assert cartao["ini"] == pytest.approx(_tempo(props, "c02", "The", 3) - cena["ini"])
     assert cartao["fim"] == pytest.approx(_tempo(props, "c02", saida, 1 if saida == "loudly" else 2) - cena["ini"])
+
+
+def test_camadas_e_mascote_tambem_separam_ocorrencias_de_entrada_e_saida():
+    palavras = [
+        {"t": "the", "ini": 0.0, "fim": 0.2},
+        {"t": "beast", "ini": 0.3, "fim": 0.5},
+        {"t": "vanished", "ini": 0.6, "fim": 0.8},
+    ]
+    camada = piloto._camada_props(
+        {"asset": "bicho", "plano": "meio", "x": 0.5, "y": 0.8,
+         "altura": 0.5, "aparece_na_palavra": "the", "ocorrencia": 1,
+         "sai_na_palavra": "vanished", "sai_ocorrencia": 1},
+        1.0, palavras)
+    assert camada["aparece_em"] == pytest.approx(0.0)
+    assert camada["sai_em"] == pytest.approx(0.6)
+    mascote = piloto._mascote_props(
+        {**_mascote(), "aparece_na_palavra": "the", "ocorrencia": 1,
+         "sai_na_palavra": "vanished", "sai_ocorrencia": 1},
+        {"mascote_neutro": 1.0}, palavras)
+    assert mascote["aparece_em"] == pytest.approx(0.0)
+    assert mascote["sai_em"] == pytest.approx(0.6)
