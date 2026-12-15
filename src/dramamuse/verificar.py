@@ -156,7 +156,7 @@ def _checar_legenda_visivel_t4(quadro: Image.Image) -> bool:
     O detector amarelo/carmim aprovava o ceu laranja do Atlas (#ff9f43,
     #ffd08a) e ignorava o creme #fff8e8 com contorno #14060a. Aqui so conta
     pixel claro (r>190, g>185, b>165) que tenha escuro nos dois lados
-    opostos (esquerda/direita ou cima/baixo) a ate ~1% da altura: o contorno
+    opostos (esquerda/direita ou cima/baixo) a ate ~1.2% da altura: o contorno
     em volta do glifo. Ceu laranja/sol nao passam no limite de azul; faixa
     clara uniforme nao tem escuro nos dois lados e tambem nao passa.
     """
@@ -175,23 +175,30 @@ def _checar_legenda_visivel_t4(quadro: Image.Image) -> bool:
         ImageChops.multiply(
             g.point(lambda v: 255 if v < 55 else 0),
             b.point(lambda v: 255 if v < 65 else 0)))
-    raio = max(1, round(h * 0.01))
+    raio = max(1, round(h * 0.012))
     if raio * 2 >= min(w, faixa.height):
         return False
-    # Escuro a ate `raio` px em cada direcao; as bordas que o offset enrola
-    # ficam zeradas para nao inventar contorno.
-    validade_h = Image.new("L", (w, faixa.height), 255)
-    dh = ImageDraw.Draw(validade_h)
-    dh.rectangle((0, 0, raio - 1, faixa.height - 1), fill=0)
-    dh.rectangle((w - raio, 0, w - 1, faixa.height - 1), fill=0)
-    validade_v = Image.new("L", (w, faixa.height), 255)
-    dv = ImageDraw.Draw(validade_v)
-    dv.rectangle((0, 0, w - 1, raio - 1), fill=0)
-    dv.rectangle((0, faixa.height - raio, w - 1, faixa.height - 1), fill=0)
-    esquerda = ImageChops.multiply(ImageChops.offset(escuro, raio, 0), validade_h)
-    direita = ImageChops.multiply(ImageChops.offset(escuro, -raio, 0), validade_h)
-    cima = ImageChops.multiply(ImageChops.offset(escuro, 0, raio), validade_v)
-    baixo = ImageChops.multiply(ImageChops.offset(escuro, 0, -raio), validade_v)
+
+    def deslocar(im: Image.Image, dx: int, dy: int) -> Image.Image:
+        # `crop` fora da imagem vira zero, sem enrolar como `offset`.
+        lw, lh = im.size
+        return im.crop((-dx, -dy, lw - dx, lh - dy))
+
+    def uniao_ate(im: Image.Image, dx: int, dy: int, n: int) -> Image.Image:
+        # Uniao das distancias 1..n na direcao (dx,dy), dobrando a cobertura.
+        res = deslocar(im, dx, dy)
+        cobertura = 1
+        while cobertura < n:
+            passo = min(cobertura, n - cobertura)
+            res = ImageChops.lighter(res, deslocar(res, dx * passo, dy * passo))
+            cobertura += passo
+        return res
+
+    # Escuro a qualquer distancia 1..raio em cada direcao.
+    esquerda = uniao_ate(escuro, 1, 0, raio)
+    direita = uniao_ate(escuro, -1, 0, raio)
+    cima = uniao_ate(escuro, 0, 1, raio)
+    baixo = uniao_ate(escuro, 0, -1, raio)
     cercado = ImageChops.lighter(
         ImageChops.multiply(esquerda, direita),
         ImageChops.multiply(cima, baixo),

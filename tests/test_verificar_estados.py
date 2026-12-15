@@ -659,6 +659,26 @@ def test_atlas_texto_creme_com_contorno_escuro_aprova():
     assert verificar._checar_legenda_visivel_t4(_quadro_atlas(texto=True)) is True
 
 
+def test_atlas_hastes_largas_com_borda_aprovam():
+    for largura in (18, 22, 28, 40):
+        imagem = Image.new("RGB", (1080, 1920), (180, 210, 240))
+        desenho = ImageDraw.Draw(imagem)
+        x0, y0 = 500, 1400
+        desenho.rectangle((x0 - 6, y0 - 6, x0 + largura + 5, y0 + 120 + 6),
+                          fill=(20, 6, 10))
+        desenho.rectangle((x0, y0, x0 + largura - 1, y0 + 120), fill=(255, 248, 232))
+        assert verificar._checar_legenda_visivel_t4(imagem) is True, largura
+
+
+def test_atlas_borda_so_de_um_lado_reprova():
+    imagem = Image.new("RGB", (1080, 1920), (180, 210, 240))
+    desenho = ImageDraw.Draw(imagem)
+    x0, y0 = 500, 1400
+    desenho.rectangle((x0 - 6, y0 - 6, x0, y0 + 120 + 6), fill=(20, 6, 10))
+    desenho.rectangle((x0, y0, x0 + 34, y0 + 120), fill=(255, 248, 232))
+    assert verificar._checar_legenda_visivel_t4(imagem) is False
+
+
 def test_checar_legendas_t4_reprova_ceu_e_aprova_texto(monkeypatch):
     eventos = [(0.0, 1.0, "word")]
     monkeypatch.setattr(verificar, "_quadro", lambda *_: _quadro_atlas())
