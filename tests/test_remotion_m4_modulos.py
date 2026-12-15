@@ -24,13 +24,10 @@ from test_remotion_m4 import _plano_valido
 RAIZ = Path(__file__).resolve().parents[1]
 SRC = RAIZ / "src" / "dramamuse"
 
-# sha256 do TSX deterministico depois do polimento T1 (lista de trechos como
-# fonte unica do TSX e do registro de cortes): a composicao mudou de proposito,
-# entao o golden acompanha o novo contrato. Antes da extracao era
-# 136b16d3.../46009b85...; `test_tsx_do_modulo_novo_e_igual_ao_reexportado`
-# garante que `remotion_tsx` e o reexportado seguem identicos.
-GOLDEN_PILOTO = "906b2037111ce27311bf3b62d13a91b89c5271cceb99d8822face9047c0df8ce"
-GOLDEN_PLANO_COMPLETO = "f09328001658fa4101032f4783cceeb2cfb8008d243be8f75e091ad30d9d4585"
+# O T1 determinístico conserva a narração da raiz e a trilha da mixagem.
+# Estes dois exemplos mantêm a montagem visual, sem drone nem efeitos sintéticos.
+GOLDEN_PILOTO = "bea1e7b7656c20f0fc8d23711dc26ee22efffd1fea8233cda602dab89b151bf4"
+GOLDEN_PLANO_COMPLETO = "f855afa8fc5720001da7591a04c6765a770bc3cca87b65e2d00f57e79360118d"
 
 
 def _piloto() -> tuple[dict, int]:
@@ -157,6 +154,7 @@ def test_funcoes_nao_ficaram_duplicadas_em_remotion_m4(arquivo):
 def test_tsx_deterministico_byte_a_byte():
     plano, total_frames = _piloto()
     tsx = remotion_m4.gerar_tsx_deterministico(plano, [], total_frames=total_frames)
+    assert "sfx/" not in tsx
     assert _sha(tsx) == GOLDEN_PILOTO
 
     completo = _plano_valido(total_frames=360)
@@ -169,6 +167,7 @@ def test_tsx_deterministico_byte_a_byte():
         {"id": "quarto", "kind": "bg", "file": "assets/quarto.png", "w": 1080, "h": 1920},
     ]
     tsx_completo = remotion_m4.gerar_tsx_deterministico(completo, assets, total_frames=360)
+    assert "sfx/" not in tsx_completo
     assert _sha(tsx_completo) == GOLDEN_PLANO_COMPLETO
 
 
