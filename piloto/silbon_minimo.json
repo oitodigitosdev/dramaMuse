@@ -1,4 +1,5 @@
 {
+  "metadados": {"titulo_post": "When the Whistle Fades, Run"},
   "template": "template_animado.json",
   "titulo": "El Silbón — T2",
   "perfil": "en_folclore",
@@ -87,6 +88,7 @@
     },
     {
       "id": "cachorro",
+      "altura": 0.24,
       "tipo": "recorte",
       "papel": "animal",
       "nomes": [
@@ -174,7 +176,7 @@
   "cenas": [
     {
       "id": "s01",
-      "fala": "On the plains of Venezuela, children learn one rule. If the whistle sounds close, you're safe. If it sounds far away... he's right behind you.",
+      "fala": "The whistle faded. A hand closed over my flashlight. In Venezuela, we learn it backwards. Loud means safe. Faint means he's behind you.",
       "fundo": "bg_planicie",
       "presentes": [
         "silbon_corpo"

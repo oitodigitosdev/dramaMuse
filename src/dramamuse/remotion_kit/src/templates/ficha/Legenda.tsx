@@ -11,7 +11,7 @@ type LegendaProps = {
 
 const POR_GRUPO = 3;
 const FONTE = 82;
-const LARGURA_UTIL = 980;
+const LARGURA_UTIL = 936;
 
 const medir = (texto: string, fonte: number) => texto.length * fonte * 0.62;
 
@@ -47,7 +47,7 @@ export const Legenda: React.FC<LegendaProps> = ({ palavras, tempo, fps }) => {
     extrapolateRight: "clamp",
     easing: Easing.out(Easing.cubic),
   });
-  const opacidade = interpolate(localFrames, [0, 3], [0, 1], {
+  const opacidade = interpolate(localFrames, [0, 3], [0.92, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
   });
@@ -59,9 +59,9 @@ export const Legenda: React.FC<LegendaProps> = ({ palavras, tempo, fps }) => {
     <div
       style={{
         position: "absolute",
-        left: 50,
-        right: 50,
-        top: "82%",
+        left: 72,
+        right: 72,
+        top: "81%",
         display: "flex",
         justifyContent: "center",
         pointerEvents: "none",
@@ -76,12 +76,12 @@ export const Legenda: React.FC<LegendaProps> = ({ palavras, tempo, fps }) => {
           display: "flex",
           flexWrap: "wrap",
           justifyContent: "center",
-          gap: `6px ${fonte * 0.24}px`,
+          gap: `8px ${fonte * 0.26}px`,
           fontFamily: DISPLAY,
           fontWeight: 900,
           fontSize: fonte,
-          lineHeight: 1.12,
-          letterSpacing: "1px",
+          lineHeight: 1.14,
+          letterSpacing: "2px",
           textAlign: "center",
           textTransform: "uppercase",
         }}
@@ -94,10 +94,10 @@ export const Legenda: React.FC<LegendaProps> = ({ palavras, tempo, fps }) => {
               key={`${p.inicio_s}-${i}`}
               style={{
                 color: ativa ? COR.vermelho : passada ? COR.papel : COR.papelFosco,
-                opacity: ativa ? 1 : 0.86,
-                WebkitTextStroke: `9px ${COR.preto}`,
+                opacity: ativa ? 1 : 0.9,
+                WebkitTextStroke: `10px ${COR.preto}`,
                 paintOrder: "stroke fill",
-                textShadow: "0 5px 18px rgba(0,0,0,0.9)",
+                textShadow: "0 6px 22px rgba(0,0,0,0.95)",
                 display: "inline-block",
                 transform: ativa ? "scale(1.06)" : "scale(1)",
               }}

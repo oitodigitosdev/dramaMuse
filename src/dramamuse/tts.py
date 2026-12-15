@@ -25,7 +25,7 @@ from typing import Literal
 from . import alinhamento, recuperacao, subs, tts_gemini
 from .custo import OrcamentoEsgotado, reservar, contagens
 from .contrato import perfil_ativo
-from .utils import AudioInvalido, redigir, validar_audio
+from .utils import AudioInvalido, linha_concat, redigir, validar_audio
 
 VOZ_PADRAO = "pt-BR-AntonioNeural"
 VOZ_PADRAO_EN = "en-US-ChristopherNeural"  # fallback edge do perfil EN (voz do M5)
@@ -48,6 +48,7 @@ PAUSA_ENTRE_CENAS_MAX_S = 0.35  # respiro maximo no inicio das falas 2..n
 # OIT-73: cadencia do fallback edge por estilo de voz. O PT nao usa estilo por
 # cena; o EN usa quando o Gemini cai para o edge no episodio inteiro.
 _ESTILO_EDGE = {
+    "measured suspense": "-22%",
     "suspense": "+2%",
     "neutro": "+8%",
     "urgente": "+18%",
@@ -677,6 +678,33 @@ def _coletar(falas: list[str], pasta: str, destino_de, sintetizar_um) -> tuple[
     return partes, marcas, sentencas, durs
 
 
+def sincronizar_cenas(cenas: list[dict], palavras: list[dict], duracao: float) -> None:
+    """Compensa o padding acumulado dos MP3 no relógio do áudio concatenado."""
+    if not cenas or not cenas[-1]["fim_s"]:
+        return
+    fator = duracao / cenas[-1]["fim_s"]
+    for grupo in (cenas, palavras):
+        for item in grupo:
+            for limite in ("inicio_s", "fim_s"):
+                item[limite] = min(duracao, round(item[limite] * fator, 3))
+
+
+def _sincronizar_narracao(sentencas: list[dict], durs: list[float], duracao: float) -> None:
+    """As marcas de _coletar são as mesmas referências guardadas nas sentenças."""
+    total = sum(durs)
+    # O padding final do MP3 não alonga a fala nem as marcas medidas no WAV.
+    if not total or duracao >= total:
+        return
+    fator = duracao / total
+    durs[:] = [d * fator for d in durs]
+    for s in sentencas:
+        for limite in ("inicio", "fim"):
+            s[limite] = min(duracao, s[limite] * fator)
+        for palavra in s["palavras"]:
+            for limite in ("start_ms", "end_ms"):
+                palavra[limite] = min(int(duracao * 1000), round(palavra[limite] * fator))
+
+
 def _concatenar(partes: list[str], pasta: str, *, dry_run: bool = False) -> str:
     final = os.path.join(pasta, "narracao.mp3")
     lista = temporario = None
@@ -684,7 +712,7 @@ def _concatenar(partes: list[str], pasta: str, *, dry_run: bool = False) -> str:
         with tempfile.NamedTemporaryFile(mode="w", dir=pasta, suffix=".txt", delete=False) as f:
             lista = f.name
             for p in partes:
-                f.write(f"file '{os.path.abspath(p)}'\n")
+                f.write(linha_concat(p))
         with tempfile.NamedTemporaryFile(dir=pasta, suffix=".mp3", delete=False) as f:
             temporario = f.name
         subprocess.run(["ffmpeg", "-y", "-v", "error", "-xerror", "-f", "concat", "-safe", "0",
@@ -745,6 +773,8 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
             lambda i, _f: os.path.join(temporaria, f"fala-{i:02d}.mp3"),
             _um)
         audio = _concatenar(partes, pasta, dry_run=dry_run)
+        if not dry_run:
+            _sincronizar_narracao(sentencas, durs, duracao_audio(audio))
         _instalar_edge(temporaria, pasta)
     finally:
         shutil.rmtree(temporaria, ignore_errors=True)
@@ -995,7 +1025,9 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
         lambda i, _f: os.path.join(pasta, f"fala-{i:02d}.wav"),
         lambda i, _f, _d: por_cena[i],
     )
-    return (_concatenar(partes, pasta), marcas, sentencas, durs,
+    audio = _concatenar(partes, pasta)
+    _sincronizar_narracao(sentencas, durs, duracao_audio(audio))
+    return (audio, marcas, sentencas, durs,
             round(float(conta["pausas_cortadas_s"]), 3))
 
 

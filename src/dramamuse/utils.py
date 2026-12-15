@@ -421,3 +421,11 @@ def validar_audio(caminho: str, formato: str, *,
         raise AudioInvalido("Arquivo sem audio valido no formato " + formato) from erro
     except (ValueError, KeyError, TypeError) as erro:
         raise AudioInvalido("Arquivo sem audio valido no formato " + formato) from erro
+
+
+def linha_concat(caminho: str | os.PathLike) -> str:
+    """O demuxer concat do FFmpeg só interpreta escapes fora das aspas."""
+    absoluto = os.path.abspath(caminho)
+    if "\n" in absoluto or "\r" in absoluto:
+        raise ValueError("caminho de mídia com quebra de linha")
+    return "file '" + absoluto.replace("'", "'\\''") + "'\n"

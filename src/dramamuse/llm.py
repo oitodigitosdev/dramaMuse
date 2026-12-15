@@ -424,12 +424,29 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
                   medir: Callable[[dict], str | None] | None = None,
                   revisao: tuple[str, str] | None = None,
                   antes_de_medir: Callable[[dict, int], str | None] | None = None,
-                  template_video: str | None = None) -> dict:
+                  template_video: str | None = None,
+                  roteiro_template: dict | None = None) -> dict:
     """Gera uma versão inicial e no máximo duas correções na mesma conversa.
 
     O callback valida cada roteiro antes do TTS; dry-run não chama modelos.
+    `roteiro_template` (template, versao, variantes) entra no prompt EN com as
+    batidas e variantes do catalogo. No dry-run ele exige roteiro avulso: o
+    modelo local generico nao representa os pilotos.
     """
     ct = perfil_ativo()
+    formato = None
+    if roteiro_template is not None:
+        from .roteiros import registro as roteiros_registro
+        if not ct.tomadas:
+            raise ValueError(
+                "roteiro_template so vale no perfil EN; ajuste DRAMAMUSE_PERFIL")
+        formato = roteiros_registro.formato_para_prompt(roteiro_template, template_video)
+        if formato["template"] == roteiros_registro.PADRAO:
+            formato = None
+        elif dry_run:
+            raise ValueError(
+                f"dry-run nao gera o roteiro {formato['template']}: os pilotos "
+                "exigem roteiro avulso explicito (--avulso) ou geracao real")
     if dry_run:
         # O modelo local acompanha o contrato: a previa sem gasto tem a mesma
         # forma (e o mesmo numero de cenas) do episodio real.
@@ -449,9 +466,13 @@ def gerar_roteiro(tema: str, dry_run: bool = False,
     if not cfg.chave:
         raise RuntimeError(SEM_CHAVE)
     if ct.tomadas:  # en_folclore: SYSTEM/prompt em ingles e JSON com 2 imagens por cena
-        sistema = (SYSTEM_EN_ANIMADO if template_video == "animado"
+        sistema = (SYSTEM_EN_ANIMADO if template_video in ("animado", "roleta")
                    else SYSTEM_EN)
-        usuario = _prompt_usuario_en(tema, ct, template_video=template_video)
+        if formato:
+            from .llm_prompt import SYSTEM_EN_PILOTO
+            sistema = SYSTEM_EN_PILOTO
+        usuario = _prompt_usuario_en(tema, ct, template_video=template_video,
+                                     formato=formato)
     else:
         sistema, usuario = SYSTEM, _prompt_usuario(tema, ct)
     mensagens = [{"role": "system", "content": sistema},

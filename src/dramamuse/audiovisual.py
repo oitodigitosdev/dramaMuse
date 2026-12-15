@@ -12,6 +12,7 @@ import math
 import os
 import re
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -87,6 +88,96 @@ def _quadro(mp4: str, tempo: float) -> Image.Image:
         capture_output=True, check=True, timeout=30)
     with Image.open(io.BytesIO(resultado.stdout)) as imagem:
         return imagem.convert("RGB")
+
+
+# Regiao do miolo da tomada onde o movimento e medido (mesmas fracoes do
+# recorte historico) e tamanho da miniatura que alimenta a diferenca.
+_RECORTE_X0, _RECORTE_X1 = 0.1, 0.9
+_RECORTE_Y0, _RECORTE_Y1 = 0.35, 0.55
+_MINIATURA = (160, 96)
+# O lote abre no maximo esta quantidade de ffmpeg ao mesmo tempo. Buscas
+# paralelas por `-ss` (as mesmas do caminho antigo) so mudam a vazao; o quadro
+# escolhido para cada tempo continua sendo o mesmo.
+MAX_LOTE_PARALELO = max(1, min(6, os.cpu_count() or 1))
+
+
+def _miniatura(imagem: Image.Image) -> Image.Image:
+    """Reproduz o calculo historico: cinza, recorte do miolo e resize."""
+    cinza = imagem.convert("L")
+    w, h = cinza.size
+    return cinza.crop((int(w * _RECORTE_X0), int(h * _RECORTE_Y0),
+                       int(w * _RECORTE_X1), int(h * _RECORTE_Y1))).resize(_MINIATURA)
+
+
+def _dimensoes(mp4: str) -> tuple[int, int]:
+    resultado = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height", "-of", "default=nw=1", mp4],
+        capture_output=True, check=True, timeout=30)
+    valores = {}
+    for linha in resultado.stdout.decode("utf-8", "replace").splitlines():
+        chave, _, valor = linha.partition("=")
+        if chave in ("width", "height"):
+            valores[chave] = int(valor)
+    w, h = valores["width"], valores["height"]
+    if w <= 0 or h <= 0:
+        raise ValueError("dimensoes invalidas")
+    return w, h
+
+
+def _miniaturas_lote(mp4: str, tempos: list[float]) -> list[Image.Image]:
+    """Extrai as miniaturas em um lote de buscas paralelas limitadas.
+
+    Usa a mesma busca por `-ss` do caminho antigo, mas pede ao ffmpeg so o
+    recorte do miolo em RGB24 sem compressao (PPM) e nao o PNG do quadro
+    inteiro. O recorte sai depois de `format=rgb24`, entao os pixels RGB sao
+    os mesmos do PNG e a miniatura e identica a de `_miniatura(_quadro(...))`.
+    """
+    w, h = _dimensoes(mp4)
+    x0, y0 = int(w * _RECORTE_X0), int(h * _RECORTE_Y0)
+    x1, y1 = int(w * _RECORTE_X1), int(h * _RECORTE_Y1)
+    largura, altura = x1 - x0, y1 - y0
+    if largura <= 0 or altura <= 0:
+        raise ValueError("recorte invalido")
+    filtro = f"format=rgb24,crop={largura}:{altura}:{x0}:{y0}"
+
+    def extrair(tempo: float) -> Image.Image:
+        resultado = subprocess.run(
+            ["ffmpeg", "-v", "error", "-threads", "1", "-ss", f"{tempo:.4f}",
+             "-i", mp4, "-frames:v", "1", "-vf", filtro,
+             "-f", "image2pipe", "-vcodec", "ppm", "-"],
+            capture_output=True, check=True, timeout=30)
+        with Image.open(io.BytesIO(resultado.stdout)) as imagem:
+            if imagem.size != (largura, altura):
+                raise ValueError("dimensoes inesperadas no recorte")
+            return imagem.convert("L").resize(_MINIATURA)
+
+    trabalhadores = min(MAX_LOTE_PARALELO, len(tempos))
+    with ThreadPoolExecutor(max_workers=trabalhadores) as executor:
+        return list(executor.map(extrair, tempos))
+
+
+def _tempos_visiveis(tomadas: list) -> list[float]:
+    """Tempos que a medicao vai amostrar, na mesma ordem do laco principal.
+
+    Serve so para adiantar a extracao. Na duvida (tomada invalida) a tomada
+    nao entra, exatamente como o laco principal a descarta.
+    """
+    tempos: list[float] = []
+    inicio = 0.0
+    for tomada in tomadas:
+        try:
+            duracao = float(tomada["duracao_s"])
+            if not math.isfinite(duracao) or duracao <= 0:
+                continue
+        except (ValueError, KeyError, TypeError):
+            continue
+        comeco = max(inicio, CAPA_INICIO_S + FOLGA_APOS_CAPA_S)
+        visivel = inicio + duracao - comeco
+        if visivel >= MOVIMENTO_VISIVEL_MIN_S:
+            tempos.extend(comeco + visivel * frac for frac in (0.2, 0.5, 0.8))
+        inicio += duracao
+    return tempos
 
 
 def _sha256_arquivo_local(caminho: Path) -> str | None:
@@ -226,6 +317,17 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
         1 for t in tomadas if isinstance(t, dict)
         and t.get("movimento") == MOVIMENTO_ESTATICO)
     erros_mov = []
+    # Extrai as miniaturas adiantado, em lote limitado, para cortar o custo de
+    # abrir um ffmpeg e decodificar um PNG inteiro por amostra. Qualquer
+    # incerteza (falha, dimensao estranha, midia ausente) desliga o lote e cai
+    # no caminho antigo, quadro a quadro, sem mudar a semantica.
+    miniaturas: dict[float, Image.Image] = {}
+    try:
+        tempos_lote = _tempos_visiveis(tomadas)
+        if tempos_lote:
+            miniaturas = dict(zip(tempos_lote, _miniaturas_lote(mp4, tempos_lote), strict=False))
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError, RuntimeError):
+        miniaturas = {}
     for tomada in tomadas:
         try:
             duracao = float(tomada["duracao_s"])
@@ -247,10 +349,10 @@ def medir(pasta: str, roteiro: dict, manifesto: dict,
                 tempos = [comeco + visivel * frac for frac in (0.2, 0.5, 0.8)]
                 quadros = []
                 for tempo in tempos:
-                    imagem = _quadro(mp4, tempo).convert("L")
-                    w, h = imagem.size
-                    quadros.append(imagem.crop((int(w * .1), int(h * .35),
-                                                int(w * .9), int(h * .55))).resize((160, 96)))
+                    miniatura = miniaturas.get(tempo)
+                    if miniatura is None:
+                        miniatura = _miniatura(_quadro(mp4, tempo))
+                    quadros.append(miniatura)
                 mudancas = [ImageStat.Stat(ImageChops.difference(a, b)).mean[0]
                             for a, b in zip(quadros, quadros[1:])]
                 amostras_movimento.append({"inicio_s": inicio,

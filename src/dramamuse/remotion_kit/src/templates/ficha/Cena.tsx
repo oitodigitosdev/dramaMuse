@@ -8,7 +8,7 @@ import {
 } from "remotion";
 import { Carimbo, COR, DISPLAY, SERIF, moldura } from "./Estilo";
 import { Criatura } from "./Criatura";
-import { FichaCard } from "./FichaCard";
+import { BarraAmeaca, FichaCard } from "./FichaCard";
 import { Fundo } from "./Fundo";
 import type { CenaFicha, FichaProps } from "./types";
 
@@ -21,6 +21,8 @@ type CenaProps = {
 };
 
 const THIRD = 1 / 3;
+/** Margem segura do 9:16: texto nunca encosta na borda. */
+const MARGEM = 64;
 
 const Sinais: React.FC<{ props: FichaProps; tempo: number; duracao: number }> = ({
   props,
@@ -34,10 +36,11 @@ const Sinais: React.FC<{ props: FichaProps; tempo: number; duracao: number }> = 
         ...moldura,
         position: "absolute",
         left: "50%",
-        top: "32%",
-        width: "84%",
+        top: "14%",
+        width: "86%",
         transform: "translateX(-50%) rotate(0.8deg)",
-        padding: "28px 34px 32px",
+        padding: "30px 36px 34px",
+        backgroundColor: "rgba(8,7,6,0.9)",
       }}
     >
       <div
@@ -45,14 +48,17 @@ const Sinais: React.FC<{ props: FichaProps; tempo: number; duracao: number }> = 
           fontFamily: DISPLAY,
           fontWeight: 900,
           fontSize: 30,
-          letterSpacing: "5px",
+          letterSpacing: "6px",
           color: COR.vermelho,
-          marginBottom: 18,
+          paddingBottom: 14,
+          marginBottom: 20,
+          borderBottom: `2px solid rgba(239,230,210,0.28)`,
+          textShadow: "0 2px 10px rgba(0,0,0,0.9)",
         }}
       >
         SIGNS IT IS NEAR
       </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 18 }}>
+      <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {linhas.map((linha, i) => {
           const atraso = 0.5 + i * Math.min(1.2, Math.max(0.7, duracao / (linhas.length + 1)));
           const aparece = interpolate(tempo, [atraso, atraso + 0.4], [0, 1], {
@@ -86,7 +92,7 @@ const Sinais: React.FC<{ props: FichaProps; tempo: number; duracao: number }> = 
               <span
                 style={{
                   fontFamily: SERIF,
-                  fontSize: 34,
+                  fontSize: 46,
                   lineHeight: 1.25,
                   color: COR.papel,
                   wordBreak: "break-word",
@@ -113,16 +119,16 @@ const Regra: React.FC<{ regra: string; tempo: number }> = ({ regra, tempo }) => 
       style={{
         position: "absolute",
         left: "50%",
-        top: "44%",
-        width: "84%",
+        top: "29%",
+        width: "86%",
         transform: `translate(-50%, -50%) scale(${0.94 + 0.06 * aparece}) rotate(-0.5deg)`,
         opacity: aparece,
         border: `4px solid ${COR.vermelho}`,
         outline: `2px solid ${COR.vermelhoEscuro}`,
         outlineOffset: 9,
-        backgroundColor: "rgba(10,9,8,0.86)",
-        padding: "30px 34px 34px",
-        boxShadow: "0 22px 50px rgba(0,0,0,0.6)",
+        backgroundColor: "rgba(8,7,6,0.92)",
+        padding: "32px 36px 36px",
+        boxShadow: "0 22px 50px rgba(0,0,0,0.7)",
       }}
     >
       <div
@@ -132,7 +138,7 @@ const Regra: React.FC<{ regra: string; tempo: number }> = ({ regra, tempo }) => 
           fontSize: 30,
           letterSpacing: "6px",
           color: COR.vermelho,
-          marginBottom: 16,
+          marginBottom: 18,
         }}
       >
         SURVIVAL RULE
@@ -141,10 +147,10 @@ const Regra: React.FC<{ regra: string; tempo: number }> = ({ regra, tempo }) => 
         style={{
           fontFamily: SERIF,
           fontWeight: 700,
-          fontSize: 54,
+          fontSize: 56,
           lineHeight: 1.16,
           color: COR.papel,
-          textShadow: "2px 2px 0 rgba(0,0,0,0.6)",
+          textShadow: "2px 2px 0 rgba(0,0,0,0.7)",
           wordBreak: "break-word",
         }}
       >
@@ -166,7 +172,7 @@ const Pergunta: React.FC<{ pergunta: string; tempo: number }> = ({ pergunta, tem
       style={{
         position: "absolute",
         left: "50%",
-        top: "42%",
+        top: "22%",
         width: "88%",
         transform: `translate(-50%, -50%) scale(${pulso})`,
         opacity: aparece,
@@ -215,28 +221,65 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          silhueta
-          altura={0.66}
-          x={0.58}
-          baseY={1.02}
-          presenca={0.9}
+          destaque
+          altura={0.44}
+          x={0.5}
+          baseY={0.74}
+          presenca={0.94}
         />
+        {/* Kicker fixo: hierarquia ja montada no frame zero. */}
+        <div
+          style={{
+            position: "absolute",
+            left: MARGEM,
+            right: MARGEM,
+            top: 148,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 16,
+          }}
+        >
+          <span
+            style={{
+              fontFamily: DISPLAY,
+              fontWeight: 900,
+              fontSize: 36,
+              letterSpacing: "12px",
+              color: COR.vermelho,
+              textShadow: "0 2px 12px rgba(0,0,0,0.9)",
+            }}
+          >
+            MONSTER FILE
+          </span>
+          <div
+            style={{
+              width: 120,
+              height: 3,
+              backgroundColor: COR.vermelho,
+              boxShadow: "0 0 18px rgba(193,18,31,0.7)",
+            }}
+          />
+        </div>
         <Carimbo
           texto="ESCAPED"
           inicio_s={0.55}
           tempo={localTempo}
           fps={fps}
-          tamanho={132}
+          tamanho={94}
           giro={-9}
-          topo="21%"
+          topo="67%"
         />
         <div
           style={{
             position: "absolute",
-            left: "50%",
-            top: "47%",
-            width: "88%",
-            transform: "translate(-50%, -50%)",
+            left: MARGEM,
+            right: MARGEM,
+            top: "25%",
+            transform: "translateY(-50%)",
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
             textAlign: "center",
           }}
         >
@@ -244,15 +287,39 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
             style={{
               fontFamily: SERIF,
               fontWeight: 700,
-              fontSize: 104,
-              lineHeight: 0.98,
+              fontSize: 100,
+              lineHeight: 0.96,
               textTransform: "uppercase",
               color: COR.papel,
-              textShadow: "5px 5px 0 rgba(0,0,0,0.75)",
+              textShadow: "5px 5px 0 rgba(0,0,0,0.75), 0 0 60px rgba(0,0,0,0.6)",
               wordBreak: "break-word",
             }}
           >
-            {props.titulo}
+            {props.criatura.nome}
+          </div>
+          {/* A ameaca ja vem cheia: o gancho aparece no primeiro quadro. */}
+          <div
+            style={{
+              marginTop: 36,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+              gap: 12,
+            }}
+          >
+            <span
+              style={{
+                fontFamily: DISPLAY,
+                fontWeight: 900,
+                fontSize: 24,
+                letterSpacing: "8px",
+                color: COR.vermelho,
+                textShadow: "0 2px 10px rgba(0,0,0,0.9)",
+              }}
+            >
+              THREAT LEVEL
+            </span>
+            <BarraAmeaca nivel={props.criatura.ameaca} progresso={1} />
           </div>
         </div>
       </>
@@ -264,10 +331,9 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          altura={0.62}
-          x={0.76}
-          baseY={1.12}
-          presenca={0.32}
+          destaque
+          altura={0.31}
+          baseY={0.76}
           espelhar
         />
         <FichaCard criatura={props.criatura} localFrame={frame} fps={fps} />
@@ -278,8 +344,8 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           fps={fps}
           tamanho={62}
           giro={-14}
-          esquerda="78%"
-          topo="9%"
+          esquerda="72%"
+          topo="7%"
         />
       </>
     );
@@ -290,10 +356,9 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          altura={0.72}
-          x={0.7}
-          baseY={1.1}
-          presenca={0.55}
+          destaque
+          altura={0.36}
+          baseY={0.75}
         />
         <Sinais props={props} tempo={localTempo} duracao={duracao} />
       </>
@@ -305,11 +370,10 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          silhueta
-          altura={0.5}
-          x={0.5}
-          baseY={1.06}
-          presenca={0.35}
+          destaque
+          espelhar
+          altura={0.39}
+          baseY={0.76}
         />
         <Regra regra={props.regra} tempo={localTempo} />
         <Carimbo
@@ -325,29 +389,36 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
       </>
     );
   } else {
+    const quantidade = props.pergunta.trim().split(/\s+/).length;
+    const primeira = props.palavras[props.palavras.length - quantidade]?.inicio_s ?? cena.inicio_s;
+    const entrada = Math.max(cena.inicio_s, Math.min(primeira - 0.35, cena.fim_s - 2.6));
+    const perguntaTempo = tempo - entrada;
+    const aproximacao = Math.min(1, localTempo / Math.max(1, entrada - cena.inicio_s));
     conteudo = (
       <>
         <Criatura
           imagem={props.imagens.criatura}
           progresso={progresso}
           localFrame={frame}
-          silhueta
-          altura={0.8}
-          x={0.5}
-          baseY={1.24}
-          presenca={0.7}
+          destaque
+          altura={perguntaTempo < 0 ? 0.48 + aproximacao * 0.12 : 0.43}
+          baseY={0.74}
         />
-        <Pergunta pergunta={props.pergunta} tempo={localTempo} />
-        <Carimbo
-          texto="YOUR CHOICE"
-          inicio_s={0.5}
-          tempo={localTempo}
-          fps={fps}
-          tamanho={58}
-          giro={-7}
-          esquerda="50%"
-          topo="68%"
-        />
+        {perguntaTempo >= 0 && (
+          <>
+            <Pergunta pergunta={props.pergunta} tempo={perguntaTempo} />
+            <Carimbo
+              texto="YOUR CHOICE"
+              inicio_s={0.5}
+              tempo={perguntaTempo}
+              fps={fps}
+              tamanho={58}
+              giro={-7}
+              esquerda="50%"
+              topo="68%"
+            />
+          </>
+        )}
       </>
     );
   }
@@ -361,13 +432,13 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           position: "absolute",
           left: 0,
           right: 0,
-          bottom: 18,
+          bottom: 30,
           textAlign: "center",
           fontFamily: DISPLAY,
           fontWeight: 900,
           fontSize: 18,
           letterSpacing: "8px",
-          color: "rgba(239,230,210,0.32)",
+          color: "rgba(239,230,210,0.4)",
         }}
       >
         {String(indice + 1).padStart(2, "0")} / {String(props.cenas.length).padStart(2, "0")}

@@ -21,12 +21,15 @@ Pillow e o áudio vira silêncio com tempos estimados a 150 palavras/min.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import itertools
 import json
 import math
 import os
+import random
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -40,6 +43,8 @@ if str(_RAIZ / "src") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "src"))
 if str(_RAIZ / "piloto") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "piloto"))
+
+from dramamuse.utils import linha_concat  # noqa: E402
 
 import enquadramento as _enq  # noqa: E402  (função única de enquadramento)
 
@@ -343,6 +348,14 @@ EXPRESSOES_VALIDAS = ("neutro", "medo", "pavor", "grito", "alivio", "curioso")
 POSES_VALIDAS = ("parado", "andando", "correndo", "encolhido", "lanterna")
 OLHARES_VALIDOS = ("esq", "dir", "frente")
 INSERCOES_VALIDAS = ("ficha", "bilhete")
+
+# T5 Roleta: abertura que sorteia a criatura da noite e revela antes do relato.
+ROLETA_ARQUIVO = "roleta.json"
+ROLETA_COR_PADRAO = "#e8b64c"
+ROLETA_REVELACAO_S = 2.2      # cartão da criatura depois do sorteio
+# A abertura do T5 (sorteio + cartão) nunca passa disto: o relato começa logo.
+ROLETA_ABERTURA_MAX_S = 3.0
+ROLETA_MIN_CRIATURAS = 2
 # Poses de asset de recorte: `papel` personagem/animal pode declarar `poses`.
 POSES_ASSET = ("parada", "acao", "reage")
 # Grama na frente automática por `tipo_fundo` (exterior com grama).
@@ -404,7 +417,11 @@ PREFIXO_RECORTE_OBJETO = (
     "rounded simple shapes, same visual language as the channel mascot, no text, "
     "no shadow on background"
 )
-# Sempre acrescentado ao prompt, venha ele do fundo ou do recorte.
+PREFIXO_RECORTE_ANIMAL = (
+    "one isolated animal, full body in side view on pure white background, "
+    "natural animal proportions, flat 2D cartoon, thick black outline, "
+    "flat colors with one shade, no shadow on background"
+)
 NEGATIVO = "fully clothed, no nudity, no text, no letters"
 # QA de estilo dos recortes novos contra o mascote (juiz de visão barato).
 PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro")
@@ -1363,6 +1380,191 @@ def _remover_recortes_do_narrador(roteiro: dict) -> None:
                                      if aid not in removidos]
 
 
+def _validar_roleta(roteiro: dict) -> None:
+    """Bloco opcional `roleta` do T5: pergunta + criaturas candidatas.
+
+    O sorteio troca o corpo do monstro pelo sujeito da criatura escolhida; por
+    isso o mínimo precisa de exatamente um asset de monstro (o corpo), sem
+    contar o `_rosto`.
+    """
+    roleta = roteiro.get("roleta")
+    if roleta is None:
+        return
+    _exigir(isinstance(roleta, dict), "`roleta` deve ser objeto")
+    pergunta = roleta.get("pergunta")
+    _exigir(isinstance(pergunta, str) and pergunta.strip(),
+            "roleta sem `pergunta`")
+    cenas = roteiro.get("cenas")
+    _exigir(isinstance(cenas, list) and cenas and isinstance(cenas[0], dict)
+            and cenas[0].get("fala") == pergunta and pergunta.rstrip().endswith("?"),
+            "a primeira fala deve ser a pergunta da roleta")
+    criaturas = roleta.get("criaturas")
+    _exigir(isinstance(criaturas, list) and len(criaturas) >= ROLETA_MIN_CRIATURAS,
+            f"roleta precisa de pelo menos {ROLETA_MIN_CRIATURAS} criaturas")
+    ids: list[str] = []
+    for i, criatura in enumerate(criaturas, 1):
+        _exigir(isinstance(criatura, dict), f"criatura {i} da roleta não é objeto")
+        cid = criatura.get("id")
+        _exigir(isinstance(cid, str) and cid.strip(), f"criatura {i} sem `id`")
+        _exigir(cid not in ids, f"criatura repetida na roleta: {cid!r}")
+        ids.append(cid)
+        for campo in ("nome", "sujeito"):
+            valor = criatura.get(campo)
+            _exigir(isinstance(valor, str) and valor.strip(),
+                    f"criatura {cid} sem `{campo}`")
+        nomes = criatura.get("nomes")
+        if nomes is not None:
+            _exigir(isinstance(nomes, list) and all(
+                isinstance(nome, str) and nome.strip() for nome in nomes),
+                f"criatura {cid}: `nomes` deve ser lista de textos")
+        if criatura.get("ficha") is not None:
+            _exigir(isinstance(criatura["ficha"], dict),
+                    f"criatura {cid}: `ficha` deve ser objeto")
+        if criatura.get("epiteto") is not None:
+            _exigir(isinstance(criatura["epiteto"], str),
+                    f"criatura {cid}: `epiteto` deve ser texto")
+    escolhida = roleta.get("escolhida")
+    if escolhida is not None:
+        _exigir(escolhida in ids,
+                f"roleta.escolhida {escolhida!r} não está em `criaturas`")
+    seed = roleta.get("seed")
+    if seed is not None:
+        _exigir(isinstance(seed, str) and seed.strip(),
+                "roleta.seed deve ser texto não vazio")
+    cor = roleta.get("cor")
+    if cor is not None:
+        _exigir(isinstance(cor, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", cor),
+                "roleta.cor deve ser #RRGGBB")
+    monstros = [asset for asset in roteiro.get("assets") or []
+                if isinstance(asset, dict) and asset.get("papel") == "monstro"
+                and isinstance(asset.get("id"), str) and not asset["id"].endswith("_rosto")]
+    _exigir(len(monstros) == 1,
+            "roleta exige exatamente um asset de monstro (o corpo sorteado); "
+            f"encontrei {len(monstros)}")
+
+
+def _escolha_da_roleta(roleta: dict, anterior: str | None = None) -> str:
+    """Id da criatura: retomada > `escolhida` fixa > sorteio pela `seed`.
+
+    Sem seed o sorteio usa `secrets`; com seed é reproduzível entre máquinas
+    (`random.Random` sobre texto é estável), o que mantém o exemplo offline
+    determinístico nos testes.
+    """
+    ids = [criatura["id"] for criatura in roleta["criaturas"]]
+    if anterior is not None:
+        _exigir(anterior in ids, "criatura salva ausente na roleta atual")
+        return anterior
+    fixa = roleta.get("escolhida")
+    if fixa in ids:
+        return fixa
+    seed = roleta.get("seed")
+    if seed:
+        return random.Random(str(seed)).choice(ids)
+    return secrets.choice(ids)
+
+
+def _ler_escolha_salva(saida: Path) -> str | None:
+    """Escolha gravada por uma execução anterior da mesma pasta de saída."""
+    try:
+        dados = json.loads((saida / ROLETA_ARQUIVO).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    escolhida = dados.get("escolhida") if isinstance(dados, dict) else None
+    _exigir(isinstance(escolhida, str) and escolhida, "roleta.json sem criatura salva")
+    return escolhida
+
+
+def _gravar_escolha(saida: Path, roleta: dict, escolhida: str,
+                    retomada: bool) -> None:
+    """Grava `roleta.json` de forma atômica; a retomada mantém a criatura."""
+    dados = {
+        "escolhida": escolhida,
+        "origem": "retomada" if retomada else ("fixa" if roleta.get("escolhida") else "sorteio"),
+        "seed": roleta.get("seed"),
+        "criaturas": [criatura["id"] for criatura in roleta["criaturas"]],
+    }
+    destino = saida / ROLETA_ARQUIVO
+    tmp = destino.with_name(destino.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as arquivo:
+        json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+        arquivo.flush()
+        os.fsync(arquivo.fileno())
+    os.replace(tmp, destino)
+
+
+def _resolver_roleta(minimo: dict, saida: Path) -> tuple[dict, dict | None]:
+    """Sorteia a criatura da noite e aplica ao corpo do monstro do episódio.
+
+    Devolve o mínimo pronto para o diretor (corpo com sujeito/nomes/ficha da
+    criatura escolhida) e o bloco que o kit usa para animar a roleta. A escolha
+    vai para `<saida>/roleta.json`, então uma retomada nunca troca a criatura.
+    """
+    roleta = minimo.get("roleta")
+    if not isinstance(roleta, dict):
+        return minimo, None
+    _validar_roleta(minimo)
+    anterior = _ler_escolha_salva(saida)
+    escolhida = _escolha_da_roleta(roleta, anterior)
+    criatura = next(c for c in roleta["criaturas"] if c["id"] == escolhida)
+
+    resolvido = copy.deepcopy(minimo)
+    corpo = next(asset for asset in resolvido["assets"]
+                 if asset.get("papel") == "monstro"
+                 and not asset["id"].endswith("_rosto"))
+    corpo["sujeito"] = criatura["sujeito"]
+    corpo["nomes"] = list(criatura.get("nomes") or [criatura["nome"]])
+    if criatura.get("ficha"):
+        corpo["ficha"] = copy.deepcopy(criatura["ficha"])
+    else:
+        corpo.pop("ficha", None)
+
+    indice = next(i for i, c in enumerate(roleta["criaturas"])
+                  if c["id"] == escolhida)
+    bloco = {
+        "pergunta": roleta["pergunta"],
+        "cor": roleta.get("cor") or ROLETA_COR_PADRAO,
+        "criaturas": [
+            {"id": c["id"], "nome": c["nome"],
+             "epiteto": c.get("epiteto") or ""}
+            for c in roleta["criaturas"]
+        ],
+        "escolhida": {"id": criatura["id"], "nome": criatura["nome"],
+                      "epiteto": criatura.get("epiteto") or ""},
+        "indice": indice,
+        "asset": corpo["id"],
+    }
+    return resolvido, bloco
+
+
+def _props_roleta(bloco: dict, narracao: dict, duracao_s: float) -> dict:
+    """Timeline da abertura: o sorteio revela no fim da pergunta falada.
+
+    A pergunta é a primeira frase da narração; o cartão da criatura fica
+    `ROLETA_REVELACAO_S` depois da última palavra dela. Tudo em segundos
+    absolutos, como o resto das props.
+    """
+    palavras = narracao.get("palavras") or []
+    # O TTS pode remover a pontuação das marcas por palavra.
+    quantidade = len(bloco["pergunta"].split())
+    _exigir(len(palavras) >= quantidade, "faltam marcas para a pergunta da roleta")
+    revelar_em = round(float(palavras[quantidade - 1]["fim"]), 3)
+    _exigir(0 < revelar_em < duracao_s, "pergunta fora da duração da roleta")
+    # A abertura não pode passar de 3 s: o relato começa em seguida. Se a
+    # pergunta falada for longa, a revelação entra mais cedo que o ideal, mas
+    # a abertura continua curta.
+    fim = min(duracao_s, round(revelar_em + ROLETA_REVELACAO_S, 3),
+              ROLETA_ABERTURA_MAX_S)
+    if revelar_em > fim - 1.0:
+        revelar_em = round(max(0.05, fim - 1.0), 3)
+    return {
+        **bloco,
+        "ini": 0.0,
+        "revelar_em": revelar_em,
+        "fim": fim,
+        "imagem": f"piloto/img/{bloco['asset']}.png",
+    }
+
+
 def _validar_roteiro_minimo(roteiro: dict) -> None:
     _exigir(isinstance(roteiro, dict), "roteiro precisa ser um objeto JSON")
     _validar_numeros_finitos(roteiro, "roteiro")
@@ -1370,6 +1572,7 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
     cenas = roteiro.get("cenas")
     _exigir(isinstance(assets, list) and assets, "roteiro sem `assets`")
     _exigir(isinstance(cenas, list) and cenas, "roteiro sem `cenas`")
+    _validar_roleta(roteiro)
     _remover_recortes_do_narrador(roteiro)
     assets = roteiro["assets"]
     ids: dict[str, dict] = {}
@@ -2105,7 +2308,7 @@ def _assinatura_da_fala(fala: str, template: dict, voz_edge: str = "",
         "dry_run": dry_run,
     }
     if provedor != "gemini" and not dry_run:
-        insumos.update(ritmo=_ritmo_edge(voz_cfg),
+        insumos.update(boundary="WordBoundary", ritmo=_ritmo_edge(voz_cfg),
                        ritmo_alvo_ppm=voz_cfg.get("ritmo_alvo_ppm"),
                        calibracao=CALIBRACAO_RITMO)
     return _hash(json.dumps(insumos, ensure_ascii=False, sort_keys=True))
@@ -2353,7 +2556,7 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
 
     rate = _ritmo_edge(voz_cfg)
     sentencas, _ = tts._sintetizar_um(  # noqa: SLF001 - helper sem wrapper com ritmo
-        fala, str(destino), voz, False, rate,
+        fala, str(destino), voz, False, rate, boundary="WordBoundary",
     )
     _padronizar_fala(destino)
     # O rate do template (ex.: -15) sozinho não garante a meta: nestas falas de
@@ -2367,7 +2570,7 @@ def _sintetizar_cena(fala: str, destino: Path, voz: str,
               f"ressintetizando no Edge a {novo_rate:+d}% (era {rate:+d}%)",
               flush=True)
         sentencas, _ = tts._sintetizar_um(  # noqa: SLF001
-            fala, str(destino), voz, False, novo_rate,
+            fala, str(destino), voz, False, novo_rate, boundary="WordBoundary",
         )
         _padronizar_fala(destino)
     atempo = _calibrar_ritmo(fala, destino, template, desacelerar=True)
@@ -2549,9 +2752,26 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
         }
 
     fallback_tts: str | None = None
+    def fallback_em_cache() -> bool:
+        meta = cache.get("_meta")
+        if not isinstance(meta, dict) or not meta.get("fallback_tts") or meta.get("provedor_tts") != "edge":
+            return False
+        edge = _template_para_provedor(template, "edge")
+        for i, cena in enumerate(roteiro["cenas"], 1):
+            chave = _assinatura_da_fala(cena["fala"], edge, voz, dry_run=False)
+            item = cache.get(chave)
+            if (not isinstance(item, dict) or not item.get("palavras")
+                    or not (pasta / f"fala-{i:02d}-{chave}.mp3").is_file()):
+                return False
+        return True
+
     if dry_run:
         provedor_efetivo = "dry"
         estado = _rodar("dry")
+    elif provedor == "gemini" and fallback_em_cache():
+        provedor_efetivo = "edge"
+        fallback_tts = cache["_meta"]["fallback_tts"]
+        estado = _rodar("edge")
     elif provedor == "gemini":
         novos_gemini: list[Path] = []
         try:
@@ -2599,7 +2819,7 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
         linhas.append(str(arquivo.resolve()))
         if i < len(arquivos) - 1:
             linhas.append(str(silencio.resolve()))
-    lista.write_text("".join(f"file '{p}'\n" for p in linhas), encoding="utf-8")
+    lista.write_text("".join(linha_concat(p) for p in linhas), encoding="utf-8")
 
     final = pasta / "narracao.mp3"
     _concatenar_narracao(lista, final)
@@ -2608,11 +2828,23 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool,
     calculado = sum(durs) + PAUSA_CENAS_S * max(0, len(durs) - 1)
     # A soma das falas é medida no áudio decodificado (gapless), como a concat.
     calculado_val = sum(durs_validacao) + PAUSA_CENAS_S * max(0, len(durs_validacao) - 1)
-    if abs(total - calculado_val) > TOLERANCIA_NARRACAO_S:
+    decodificado = _duracao_decodificada(final)
+    if abs(decodificado - calculado_val) > TOLERANCIA_NARRACAO_S:
         raise RuntimeError(
-            f"narração com {total:.2f}s não bate com a soma das falas e pausas "
+            f"narração com {decodificado:.2f}s não bate com a soma das falas e pausas "
             f"({calculado_val:.2f}s, tolerância {TOLERANCIA_NARRACAO_S:.1f}s): "
             "a concatenação perdeu fala")
+    # As marcas no cache continuam nas falas originais. Só a faixa concatenada
+    # é ajustada, antes de calcular as marcas absolutas, efeitos e movimentos.
+    alvo = template.get("janela_narracao_s")
+    if alvo and not dry_run and not alvo[0] <= total <= alvo[1]:
+        fator = total / min(max(total, alvo[0] + 0.25), alvo[1] - 0.25)
+        if not ATEMPO_MIN <= fator <= ATEMPO_MAX:
+            raise ValueError(f"narração de {total:.2f}s exige ajuste de ritmo excessivo")
+        _aplicar_atempo(final, fator)
+        total = _duracao(final)
+        if not alvo[0] <= total <= alvo[1]:
+            raise ValueError(f"narração ajustada de {total:.2f}s fora da janela {alvo}")
     escala = total / calculado if calculado > 0 else 1.0
     bounds = [0.0]
     for i, dur in enumerate(durs):
@@ -2680,7 +2912,7 @@ def _silencio_wav(destino: str | Path, dur: float) -> None:
 
 def _concatenar_wav(partes: list[Path], destino: Path) -> None:
     lista = destino.with_suffix(".concat.txt")
-    lista.write_text("".join(f"file '{p.resolve()}'\n" for p in partes), encoding="utf-8")
+    lista.write_text("".join(linha_concat(p) for p in partes), encoding="utf-8")
     _rodar(
         ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
          "-i", str(lista), "-c:a", "pcm_s16le", str(destino)],
@@ -3305,7 +3537,8 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     comando += ["-i", str(ambientes), "-i", str(sfx)]
 
     filtros = [
-        f"[0:a]aformat=sample_rates={SR}:channel_layouts=stereo,asplit=2[voz][chave0]",
+        (f"[0:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
+         f"apad,atrim=0:{total:.3f},asetpts=N/SR/TB,asplit=2[voz][chave0]"),
         f"[chave0]aformat=sample_rates={SR}:channel_layouts=mono[chave]",
         (f"[1:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
          f"atrim=0:{total:.3f},asetpts=N/SR/TB,volume='{ganho}':eval=frame,"
@@ -3354,6 +3587,8 @@ def _prefixo_do_asset(asset: dict) -> str:
     if asset["tipo"] == "fundo":
         return PREFIXO_FUNDO
     papel = asset.get("papel")
+    if papel == "animal":
+        return PREFIXO_RECORTE_ANIMAL
     if papel == "monstro":
         return PREFIXO_RECORTE_MONSTRO
     if papel == "objeto":
@@ -3364,6 +3599,8 @@ def _prefixo_do_asset(asset: dict) -> str:
 def _reforco_estilo(asset: dict) -> str:
     """Reforço do prompt quando o juiz reprova o estilo do recorte."""
     papel = asset.get("papel")
+    if papel == "animal":
+        return "preserve animal anatomy, bold outline and simple cel shading"
     if papel == "monstro":
         return REFORCO_ESTILO_MONSTRO
     if papel == "objeto":
@@ -3382,7 +3619,12 @@ def prompt_do_asset(asset: dict, pose: str | None = None,
             sujeito = f"{sujeito}, {sufixo.strip()}"
     if reforco:
         sujeito = f"{sujeito}, {reforco.strip()}"
-    return f"{prefixo}, {sujeito}, {NEGATIVO}"
+    negativo = NEGATIVO
+    if asset["tipo"] == "fundo" or asset.get("papel") == "objeto":
+        negativo = negativo.replace("fully clothed", "no humans, no human silhouettes")
+    elif asset.get("papel") == "animal":
+        negativo = negativo.replace("fully clothed", "no humans, no clothing")
+    return f"{prefixo}, {sujeito}, {negativo}"
 
 
 def _aspecto_do_asset(asset: dict) -> str:
@@ -5350,6 +5592,41 @@ def _ajustar_planos_para_rostos(cena: dict, planos: list[dict]) -> list[dict]:
     return ajustados
 
 
+def _trechos_ate(ini: float, fim: float, maximo: float) -> list[tuple[float, float]]:
+    """Divide [ini, fim] em trechos iguais, nenhum acima de `maximo`."""
+    total = fim - ini
+    if total <= 1e-6:
+        return []
+    n = max(1, math.ceil(total / maximo - 1e-9))
+    passo = total / n
+    trechos: list[tuple[float, float]] = []
+    for k in range(n):
+        a = ini + k * passo
+        b = fim if k == n - 1 else a + passo
+        trechos.append((round(a, 3), round(b, 3)))
+    return trechos
+
+
+def _dividir_respiro(plano: dict, cena_props: dict) -> list[dict]:
+    """Respiro acima do teto: geral antes e o detalhe final de 1–2 s.
+
+    O detalhe final conserva o zoom no ponto com conteúdo; o que vem antes vira
+    geral (um só quando cabe em 4,5 s), sem sobra abaixo de 1 s e sem dois
+    gerais seguidos para o mesmo respiro.
+    """
+    ini, fim = float(plano["ini"]), float(plano["fim"])
+    total = round(fim - ini, 3)
+    detalhe = min(RESPIRO_MAX_S, max(RESPIRO_MIN_S, round(total - RESPIRO_MAX_S, 3)))
+    corte = round(fim - detalhe, 3)
+    saida: list[dict] = []
+    for a, b in _trechos_ate(ini, corte, DURACAO_PLANO_MAX_S):
+        geral = {"ini": a, "fim": b, "mov": "parada",
+                 "enquadramento": "geral", "alvo": None}
+        saida.append(_enq.resolver_planos(cena_props, [geral], 0.0)[0])
+    saida.append({**plano, "ini": corte, "fim": round(fim, 3)})
+    return saida
+
+
 def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[dict]:
     """Nada acima do teto (4,5 s) e respiro acima de 2 s: o excesso vira corte."""
     saida: list[dict] = []
@@ -5358,6 +5635,9 @@ def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[
         teto = RESPIRO_MAX_S if plano.get("respiro") else DURACAO_PLANO_MAX_S
         if fim - ini <= teto + 1e-6:
             saida.append(plano)
+            continue
+        if plano.get("respiro") and cena_props is not None:
+            saida.extend(_dividir_respiro(plano, cena_props))
             continue
         atual = ini
         while fim - atual > teto + 1e-6:
@@ -5379,8 +5659,8 @@ def _limitar_planos(planos: list[dict], cena_props: dict | None = None) -> list[
                     if cena_props is not None and alvo else None)
             visivel = (item is None or _enq.inicio_visivel(cena_props, item)
                        <= float(plano["ini"]) + 1e-6)
-            if visivel and (float(seguinte["fim"]) - float(plano["ini"])
-                            <= DURACAO_PLANO_MAX_S + 1e-6):
+            limite = RESPIRO_MAX_S if seguinte.get("respiro") else DURACAO_PLANO_MAX_S
+            if visivel and float(seguinte["fim"]) - float(plano["ini"]) <= limite + 1e-6:
                 final.append({**seguinte, "ini": plano["ini"]})
                 i += 2
                 continue
@@ -5441,7 +5721,8 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
                  aspectos: dict[str, float] | None = None,
                  aspectos_mascote: dict[str, float] | None = None,
                  cauda_s: float = 0.0, saida: str | Path | None = None,
-                 config: dict | None = None) -> dict:
+                 config: dict | None = None,
+                 roleta: dict | None = None) -> dict:
     aspectos = aspectos or {}
     aspectos_mascote = aspectos_mascote or {}
     config = config if config is not None else template_atual()
@@ -5558,6 +5839,8 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
         "palavras": narracao["palavras"],
         "cenas": cenas,
     }
+    if roleta:
+        props["roleta"] = _props_roleta(roleta, narracao, duracao)
     if narracao.get("provedor_tts"):
         # Provedor efetivo da narração (o template pedir gemini não basta: um
         # 429 pode ter caído para o Edge). Fica no props para a telemetria.
@@ -5680,6 +5963,7 @@ def renderizar(kit: Path, saida: Path, props: Path, estilo: str,
         "npx", "remotion", "render", "src/piloto/index.ts", "PilotoRecortes",
         str(mp4), f"--props={props}", f"--concurrency={concorrencia}",
         "--codec=h264", "--pixel-format=yuv420p", "--crf=20",
+        "--max-rate=3900k", "--buffer-size=5000k",
     ]
     if browser_executable:
         comando.append(f"--browser-executable={browser_executable}")
@@ -5715,6 +5999,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
              sfx_dir: str | Path | None = None,
              qa_aviso: bool = False, qa_frames: int = 0, *,
              episodio: str | None = None,
+             duracao_formato: tuple[float, float] | None = None,
              gerar_imagem: Callable[[str, Path, str], bool] | None = None,
              juiz_estilo=None, custo: dict | None = None) -> dict:
     roteiro = carregar_roteiro(roteiro_caminho)
@@ -5722,7 +6007,14 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     if "template" in roteiro:
         _exigir(isinstance(roteiro["template"], str) and bool(roteiro["template"].strip()),
                 "template inválido: informe o caminho do arquivo")
+    saida = Path(saida).resolve()
     minimo = roteiro_e_minimo(roteiro)
+    roleta_props: dict | None = None
+    roleta = roteiro.get("roleta")
+    if roleta is not None:
+        _exigir(minimo, "roleta exige roteiro mínimo")
+        _exigir(isinstance(roleta, dict), "roleta deve ser objeto")
+        roteiro, roleta_props = _resolver_roleta(roteiro, saida)
     caminho_template = roteiro.get("template", TEMPLATE_PADRAO if minimo else None)
     template = aplicar_template(carregar_template(
         caminho_template, base=Path(roteiro_caminho).resolve().parent))
@@ -5731,22 +6023,31 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     validar_roteiro(roteiro)
     if not dry_run:
         _carregar_ambiente()
+        if os.getenv("DRAMAMUSE_TTS_PROVEDOR", "").strip():
+            from dramamuse import tts
+            template = _template_para_provedor(template, tts.provedor_tts_en())
 
     mascote_dir = PASTA_MASCOTE_PADRAO if mascote_dir is None else mascote_dir
     sfx_dir = PASTA_SFX_PADRAO if sfx_dir is None else sfx_dir
 
-    saida = Path(saida).resolve()
     saida.mkdir(parents=True, exist_ok=True)
+    if roleta_props:
+        _gravar_escolha(saida, roleta, roleta_props["escolhida"]["id"],
+                        retomada=(saida / ROLETA_ARQUIVO).exists())
     print(f"roteiro: {roteiro.get('titulo', '')!r} "
           f"({len(roteiro['assets'])} assets, {len(roteiro['cenas'])} cenas)", flush=True)
 
-    narracao = preparar_narracao(roteiro, saida, dry_run, template)
     fim_cfg = template.get("fim") or {}
     cauda_s = 0.0
     if minimo:
         # Fala → 0,4 s de caveira + escuro → loop exato no 1º quadro do gancho.
         cauda_s = (float(fim_cfg.get("caveira_s", 0.4))
                    + float(fim_cfg.get("loop_s", 0.4)))
+    if duracao_formato is not None:
+        minimo_s, maximo_s = duracao_formato
+        template = {**template, "janela_narracao_s": (
+            minimo_s - cauda_s, maximo_s - cauda_s - 1 / FPS)}
+    narracao = preparar_narracao(roteiro, saida, dry_run, template)
     mix = preparar_mix(roteiro, narracao, saida, sfx_dir=sfx_dir,
                        template=template, cauda_s=cauda_s)
     narracao["audio"] = mix["audio"]
@@ -5764,7 +6065,8 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     props_paths: dict[str, Path] = {}
     for estilo in estilos:
         props = montar_props(roteiro, narracao, estilo, aspectos, aspectos_mascote,
-                             cauda_s=cauda_s, saida=saida, config=template)
+                             cauda_s=cauda_s, saida=saida, config=template,
+                             roleta=roleta_props)
         caminho = saida / f"props_{estilo}.json"
         with caminho.open("w", encoding="utf-8") as arquivo:
             json.dump(props, arquivo, ensure_ascii=False, indent=2, allow_nan=False)
@@ -5847,6 +6149,13 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
         for estilo in estilos
     }
     resultado["renders"] = renders
+    if not dry_run and renders:
+        from dramamuse.contrato import EN_FOLCLORE
+        from dramamuse.templates.animado import normalizar_loudness
+
+        for estilo, gerado in renders.items():
+            if gerado:
+                normalizar_loudness(saida / f"piloto_{estilo}.mp4", EN_FOLCLORE)
     return resultado
 
 

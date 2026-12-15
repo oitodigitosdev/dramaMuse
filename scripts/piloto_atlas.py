@@ -35,6 +35,9 @@ _RAIZ = Path(__file__).resolve().parents[1]
 if str(_RAIZ / "src") not in sys.path:
     sys.path.insert(0, str(_RAIZ / "src"))
 
+from dramamuse.tts import sincronizar_cenas  # noqa: E402
+from dramamuse.utils import linha_concat  # noqa: E402
+
 from PIL import Image, ImageDraw  # noqa: E402
 
 FPS = 30
@@ -42,7 +45,7 @@ LARGURA = 1080
 ALTURA = 1920
 PALAVRAS_POR_MINUTO_DRY = 155
 PAUSA_CENAS_S = 0.35
-RITMO_PILOTO = -15
+RITMO_PILOTO = -23
 SR = 44100
 BITRATE_FALA = "128k"
 # Short de 60-90 s: 155 palavras/min bota 150-220 palavras em ~58-85 s.
@@ -183,6 +186,7 @@ def validar_roteiro(roteiro: dict) -> None:
         trecho = " ".join(re.findall(r"\w+", roteiro[campo].casefold()))
         _exigir(bool(trecho) and f" {trecho} " in f" {abertura} ",
                 f"a abertura precisa dizer `{campo}`: {roteiro[campo]!r}")
+    _exigir_duracao(estimar_narracao(roteiro)["duracao_s"], "estimada")
 
 
 # --------------------------------------------------------------------------
@@ -244,22 +248,24 @@ def _concatenar_narracao(partes: list[Path], destino: Path, pausa_s: float) -> N
         return
     lista = destino.with_name("concat.txt")
     pausa = destino.with_name("pausa.mp3")
-    if pausa_s > 0:
-        _silencio_mp3(pausa, pausa_s)
-    linhas: list[str] = []
-    for i, parte in enumerate(partes):
-        linhas.append(f"file '{parte.resolve()}'")
-        if i < len(partes) - 1 and pausa_s > 0:
-            linhas.append(f"file '{pausa.resolve()}'")
-    lista.write_text("\n".join(linhas) + "\n", encoding="utf-8")
-    subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
-         "-i", str(lista), "-ac", "1", "-ar", str(SR),
-         "-c:a", "libmp3lame", "-b:a", BITRATE_FALA, str(destino)],
-        check=True, timeout=180,
-    )
-    lista.unlink(missing_ok=True)
-    pausa.unlink(missing_ok=True)
+    try:
+        if pausa_s > 0:
+            _silencio_mp3(pausa, pausa_s)
+        linhas: list[str] = []
+        for i, parte in enumerate(partes):
+            linhas.append(linha_concat(parte))
+            if i < len(partes) - 1 and pausa_s > 0:
+                linhas.append(linha_concat(pausa))
+        lista.write_text("".join(linhas), encoding="utf-8")
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
+             "-i", str(lista), "-ac", "1", "-ar", str(SR),
+             "-c:a", "libmp3lame", "-b:a", BITRATE_FALA, str(destino)],
+            check=True, timeout=180,
+        )
+    finally:
+        lista.unlink(missing_ok=True)
+        pausa.unlink(missing_ok=True)
 
 
 def _voz_edge() -> str:
@@ -276,9 +282,35 @@ def _sintetizar_edge(fala: str, destino: Path) -> list[dict]:
 
     sentencas, _dur = tts._sintetizar_um(  # noqa: SLF001 - helper sem wrapper com ritmo
         fala, str(destino), _voz_edge(), False, RITMO_PILOTO,
+        boundary="WordBoundary",
     )
     _padronizar_fala(destino)
     return [p for sentenca in sentencas for p in sentenca["palavras"]]
+
+
+def estimar_narracao(roteiro: dict) -> dict:
+    """Estimativa do dry-run: 155 palavras/min por fala + pausa entre cenas."""
+    cenas: list[dict] = []
+    palavras: list[dict] = []
+    duracao = 0.0
+    for fala in roteiro["falas"]:
+        n = len(fala["fala"].split())
+        dur = max(1.0, n / PALAVRAS_POR_MINUTO_DRY * 60)
+        cenas.append({"inicio_s": round(duracao, 3), "fim_s": round(duracao + dur, 3)})
+        for marca in distribuir_palavras(fala["fala"], dur):
+            palavras.append({
+                "palavra": marca["word"],
+                "inicio_s": round(duracao + marca["start_ms"] / 1000, 3),
+                "fim_s": round(duracao + marca["end_ms"] / 1000, 3),
+            })
+        duracao += dur + PAUSA_CENAS_S
+    total = round(max(0.1, duracao - PAUSA_CENAS_S), 3)
+    return {"duracao_s": total, "cenas": cenas, "palavras": palavras}
+
+
+def _exigir_duracao(duracao: float, medida: str) -> None:
+    _exigir(MIN_DURACAO_S <= duracao <= MAX_DURACAO_S,
+            f"narracao {medida} em {duracao:.3f} s; o Atlas exige 60-90 s")
 
 
 def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool) -> dict:
@@ -290,21 +322,9 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool) -> dict:
     palavras: list[dict] = []
 
     if dry_run:
-        duracao = 0.0
-        for fala in roteiro["falas"]:
-            n = len(fala["fala"].split())
-            dur = max(1.0, n / PALAVRAS_POR_MINUTO_DRY * 60)
-            cenas.append({"inicio_s": round(duracao, 3), "fim_s": round(duracao + dur, 3)})
-            for marca in distribuir_palavras(fala["fala"], dur):
-                palavras.append({
-                    "palavra": marca["word"],
-                    "inicio_s": round(duracao + marca["start_ms"] / 1000, 3),
-                    "fim_s": round(duracao + marca["end_ms"] / 1000, 3),
-                })
-            duracao += dur + PAUSA_CENAS_S
-        total = round(max(0.1, duracao - PAUSA_CENAS_S), 3)
-        _silencio_mp3(narracao, total)
-        return {"duracao_s": total, "cenas": cenas, "palavras": palavras}
+        estimativa = estimar_narracao(roteiro)
+        _silencio_mp3(narracao, estimativa["duracao_s"])
+        return estimativa
 
     partes: list[Path] = []
     deslocamento = 0.0
@@ -312,9 +332,13 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool) -> dict:
     duracoes: list[float] = []
     for i, fala in enumerate(roteiro["falas"], 1):
         destino = pasta / f"fala-{i:02d}.mp3"
-        marcas_por_cena.append(_sintetizar_edge(fala["fala"], destino))
+        marcas = _sintetizar_edge(fala["fala"], destino)
+        dur = _duracao(destino)
+        if not marcas:
+            marcas = distribuir_palavras(fala["fala"], dur)
+        marcas_por_cena.append(marcas)
         partes.append(destino)
-        duracoes.append(_duracao(destino))
+        duracoes.append(dur)
     _concatenar_narracao(partes, narracao, PAUSA_CENAS_S)
     for dur, marcas in zip(duracoes, marcas_por_cena, strict=True):
         cenas.append({"inicio_s": round(deslocamento, 3),
@@ -328,7 +352,10 @@ def preparar_narracao(roteiro: dict, saida: Path, dry_run: bool) -> dict:
                 "fim_s": round(max(inicio, fim), 3),
             })
         deslocamento += dur + PAUSA_CENAS_S
-    return {"duracao_s": _duracao(narracao), "cenas": cenas, "palavras": palavras}
+    resultado = {"duracao_s": _duracao(narracao), "cenas": cenas, "palavras": palavras}
+    _exigir_duracao(resultado["duracao_s"], "medida")
+    sincronizar_cenas(cenas, palavras, resultado["duracao_s"])
+    return resultado
 
 
 # --------------------------------------------------------------------------
@@ -358,13 +385,14 @@ def _placeholder_silhueta(silhueta: dict, destino: Path) -> None:
     img.save(destino, "PNG")
 
 
-def _gerar_silhueta_real(sid: str, prompt: str, destino: Path, raws: Path) -> None:
+def _gerar_silhueta_real(sid: str, prompt: str, destino: Path, raws: Path, *, custo=None) -> None:
     """Silhueta preta em fundo branco + recorte (mesma funcao do piloto do T2)."""
     from dramamuse import remotion_m4
 
+    opcoes = {"custo": custo, "permitir_minimax": False} if custo is not None else {}
     raw = raws / f"{destino.stem}.png"
     try:
-        if not remotion_m4._tentar_gerar_imagem(prompt, raw, "1:1"):
+        if not remotion_m4._tentar_gerar_imagem(prompt, raw, "1:1", **opcoes):
             raise RuntimeError(f"provedor de imagem recusou a silhueta {sid!r}")
         if not remotion_m4.borda_clara(raw):
             raise ValueError(f"silhueta {sid!r} sem borda clara para recorte")
@@ -373,7 +401,7 @@ def _gerar_silhueta_real(sid: str, prompt: str, destino: Path, raws: Path) -> No
         raw.unlink(missing_ok=True)
 
 
-def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool) -> list[dict]:
+def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool, *, custo=None) -> list[dict]:
     """PNGs das silhuetas + o layout (x/altura) que vai nas props."""
     pasta = saida / "img"
     pasta.mkdir(parents=True, exist_ok=True)
@@ -391,7 +419,7 @@ def preparar_silhuetas(roteiro: dict, saida: Path, dry_run: bool) -> list[dict]:
             if dry_run:
                 _placeholder_silhueta(silhueta, temporario)
             else:
-                _gerar_silhueta_real(sid, prompt, temporario, raws)
+                _gerar_silhueta_real(sid, prompt, temporario, raws, **({"custo": custo} if custo is not None else {}))
             temporario.replace(caminho)
         shutil.copyfile(caminho, pasta / f"{sid}.png")
         props.append({
@@ -513,11 +541,13 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     saida = Path(saida).resolve()
     saida.mkdir(parents=True, exist_ok=True)
 
+    trilha = _RAIZ / "musica" / "dark-ambient-scp-unseen-presence.mp3"
+    if origem_kit is not None and not dry_run:
+        from dramamuse import artifacts, musica
+
+        artifacts.gravar_credito(saida, musica.credito_para_uso(str(trilha)))
+
     narracao = preparar_narracao(roteiro, saida, dry_run)
-    duracao = narracao["duracao_s"]
-    medida = "estimada" if dry_run else "medida"
-    _exigir(MIN_DURACAO_S <= duracao <= MAX_DURACAO_S,
-            f"narracao {medida} em {duracao:.3f} s; o Atlas exige 60-90 s")
     silhuetas = preparar_silhuetas(roteiro, saida, dry_run)
     props = montar_props(roteiro, narracao, silhuetas)
     caminho_props = saida / "props.json"
@@ -539,6 +569,11 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
     kit = montar_kit(saida, origem_kit)
     resumo["renderizado"] = renderizar(kit, saida, caminho_props, concorrencia,
                                        browser_executable)
+    if not dry_run and resumo["renderizado"]:
+        from dramamuse.remotion_m4 import finalizar_mp4_com_audio
+
+        mp4 = saida / "atlas.mp4"
+        finalizar_mp4_com_audio(mp4, mp4, bgm=str(trilha), total_s=narracao["duracao_s"])
     return resumo
 
 
@@ -558,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
         resumo = executar(args.roteiro, args.saida, dry_run=args.dry_run,
                           so_props=args.so_props, concorrencia=args.concorrencia,
                           browser_executable=args.browser_executable)
-    except (OSError, ValueError) as erro:
+    except (OSError, ValueError, subprocess.SubprocessError) as erro:
         print(f"erro: {erro}", file=sys.stderr, flush=True)
         return 2
     print(json.dumps(resumo, ensure_ascii=False), flush=True)

@@ -42,9 +42,9 @@ export const Ordem: React.FC<Props> = ({ ordem, local_s }) => {
     <div
       style={{
         position: "absolute",
-        left: 36,
-        right: 36,
-        top: "44%",
+        left: 64,
+        right: 64,
+        top: "45%",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",
@@ -54,6 +54,19 @@ export const Ordem: React.FC<Props> = ({ ordem, local_s }) => {
         transformOrigin: "50% 50%",
       }}
     >
+      <span
+        style={{
+          marginBottom: 18,
+          fontFamily: '"Arial Black", Arial, Helvetica, sans-serif',
+          fontWeight: 900,
+          fontSize: 32,
+          letterSpacing: "12px",
+          color: "#ffd9a8",
+          textShadow: "0 4px 16px rgba(0,0,0,0.95)",
+        }}
+      >
+        THE ORDER
+      </span>
       {linhas.map((linha, i) => (
         <span
           key={`${linha}-${i}`}

@@ -59,7 +59,14 @@ def test_prompt_sempre_leva_o_negativo():
     roteiro = piloto.carregar_roteiro(ROTEIRO)
     for asset in roteiro["assets"]:
         prompt = piloto.prompt_do_asset(asset)
-        assert piloto.NEGATIVO in prompt
+        if asset["tipo"] == "fundo" or asset.get("papel") == "objeto":
+            assert "no humans" in prompt and "fully clothed" not in prompt
+            assert "no text" in prompt and "no nudity" in prompt
+        elif asset.get("papel") == "animal":
+            assert "no humans" in prompt and "fully clothed" not in prompt
+            assert "no text" in prompt and "big head" not in prompt
+        else:
+            assert piloto.NEGATIVO in prompt
         prefixo = piloto._prefixo_do_asset(asset)
         assert prompt.startswith(prefixo)
 
@@ -744,6 +751,17 @@ def test_tempos_do_silbon_no_ffmpeg(dry):
         assert real["fim"] == pytest.approx(esperada["fim"], abs=0.2)
 
 
+def test_mix_minimo_inclui_a_cauda_de_loop(dry_minimo):
+    saida, _, _ = dry_minimo
+    template = piloto.carregar_template(TEMPLATE)
+    cauda = (float(template["fim"]["caveira_s"])
+             + float(template["fim"]["loop_s"]))
+    assert cauda == pytest.approx(0.8)
+    dur_narracao = piloto._duracao(saida / "audio" / "narracao.mp3")
+    dur_mix = piloto._duracao(saida / "audio" / "mix.mp3")
+    assert dur_mix == pytest.approx(dur_narracao + cauda, abs=0.2)
+
+
 def test_lechuza_minimo_gera_props_validas(dry_lechuza):
     saida, props, resultado = dry_lechuza
     assert len(props["cenas"]) == 7
@@ -1285,6 +1303,20 @@ def test_narracao_tem_a_soma_das_falas(tmp_path, monkeypatch):
     assert _info_audio(narracao["audio"])["codec_name"] == "mp3"
 
 
+def test_validacao_compara_duracoes_decodificadas(tmp_path, monkeypatch):
+    medir = piloto._duracao
+
+    def com_padding(caminho):
+        extra = 0.06 if Path(caminho).name == "narracao.mp3" else 0
+        return medir(caminho) + extra
+
+    monkeypatch.setattr(piloto, "_duracao", com_padding)
+    monkeypatch.setattr(piloto, "TOLERANCIA_NARRACAO_S", 0.05)
+    roteiro = {"cenas": [{"id": "s01", "fala": "one"}]}
+    narracao = piloto.preparar_narracao(roteiro, tmp_path, dry_run=True)
+    assert piloto._duracao_decodificada(narracao["audio"]) == pytest.approx(1, abs=0.05)
+
+
 def test_narracao_falha_quando_a_concat_perde_fala(tmp_path, monkeypatch):
     def sintetizar_falso(fala, destino, voz, template, *, orcamento=None):
         bruto = destino.with_name(destino.stem + ".24k.wav")
@@ -1356,6 +1388,7 @@ def test_rate_para_meta_calcula_o_mais_lento_e_limita_em_35():
 def _edge_falso(ppm_rate0: float, chamadas: list[int]):
     """Edge simulado: duração controlada por ppm(rate) = base * (1 + rate/100)."""
     def sintetizar(texto, destino, voz, dry_run, ritmo=0, *args, **kwargs):
+        assert kwargs.get("boundary") == "WordBoundary"
         chamadas.append(ritmo)
         dur = len(texto.split()) * 60.0 / (ppm_rate0 * (1 + ritmo / 100.0))
         subprocess.run(
@@ -1937,6 +1970,13 @@ def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
     # O prefixo descreve só o traço: não transforma a avó em criança.
     assert "child" not in prompt
 
+    animal = {"id": "cao", "tipo": "recorte", "papel": "animal",
+              "sujeito": "brown dog", "poses": {"acao": "barking"}}
+    prompt_animal = piloto.prompt_do_asset(animal, "acao", piloto._reforco_estilo(animal))
+    assert "brown dog, barking" in prompt_animal
+    assert "no humans" in prompt_animal
+    assert "fully clothed" not in prompt_animal and "big head" not in prompt_animal
+
     monstro = {"id": "bicho", "tipo": "recorte", "papel": "monstro",
                "sujeito": "a tall shadow figure"}
     prompt_monstro = piloto.prompt_do_asset(monstro)
@@ -1949,6 +1989,7 @@ def test_prompt_do_recorte_segue_o_estilo_do_mascote_por_papel():
               "sujeito": "a small burlap sack"}
     prompt_objeto = piloto.prompt_do_asset(objeto)
     assert prompt_objeto.startswith(piloto.PREFIXO_RECORTE_OBJETO)
+    assert "fully clothed" not in prompt_objeto and "no humans" in prompt_objeto
     assert "thick uniform black outline" in prompt_objeto
     assert "flat fill colors" in prompt_objeto
 
@@ -2375,3 +2416,84 @@ def test_heuristica_do_narrador_nao_rejeita_coadjuvante_storyteller(capsys):
     assert "daniel" not in [a["id"] for a in com_daniel["assets"]]
     assert "daniel" not in com_daniel["cenas"][0]["presentes"]
     assert "removido" in capsys.readouterr().out
+
+
+def test_respiro_estendido_volta_ao_geral_antes_do_detalhe():
+    cena = {"ini": 9.641, "fim": 19.932, "camadas": [], "mascote": None}
+    detalhe = {"ini": 13.091, "fim": 16.145, "respiro": True, "zoom": 2.6,
+               "enquadramento": "detalhe", "mov": "parada", "alvo": None}
+    geral, fim = piloto._limitar_planos([detalhe], cena)
+    assert geral["enquadramento"] == "geral" and geral["zoom"] < detalhe["zoom"]
+    assert geral["fim"] == fim["ini"] == 15.091
+    assert fim["respiro"] and fim["fim"] == detalhe["fim"]
+
+
+@pytest.mark.parametrize("total", [2.5, 3.054, 4.5])
+def test_respiro_longo_vira_um_geral_e_detalhe_final_de_1_a_2s(total):
+    cena = {"ini": 10.0, "fim": round(10.0 + total + 6.0, 3),
+            "camadas": [], "mascote": None}
+    detalhe = {"ini": 10.0, "fim": round(10.0 + total, 3), "respiro": True,
+               "zoom": 2.6, "enquadramento": "detalhe", "mov": "parada",
+               "alvo": None}
+    planos = piloto._limitar_planos([detalhe], cena)
+
+    gerais = [p for p in planos if p["enquadramento"] == "geral"]
+    respiros = [p for p in planos if p.get("respiro")]
+    # um respiro só: nada de gerais duplicados no 2,5 s nem no 4,5 s
+    assert len(gerais) == 1, planos
+    assert len(respiros) == 1, planos
+    assert gerais[0]["zoom"] < respiros[0]["zoom"]
+    final = respiros[0]
+    assert final["enquadramento"] == "detalhe"
+    # detalhe final entre 1 e 2 s, com o mesmo fim do respiro original
+    assert 1.0 - 1e-6 <= final["fim"] - final["ini"] <= piloto.RESPIRO_MAX_S + 1e-6
+    assert final["fim"] == pytest.approx(detalhe["fim"])
+    assert gerais[0]["ini"] == pytest.approx(detalhe["ini"])
+    assert gerais[0]["fim"] == pytest.approx(final["ini"])
+    # nenhuma sobra abaixo de 1 s e a soma cobre o respiro inteiro
+    assert all(p["fim"] - p["ini"] >= 1.0 - 1e-6 for p in planos), planos
+    assert planos[0]["ini"] == pytest.approx(detalhe["ini"])
+    assert planos[-1]["fim"] == pytest.approx(detalhe["fim"])
+    for anterior, seguinte in pairwise(planos):
+        assert seguinte["ini"] == pytest.approx(anterior["fim"])
+
+
+def test_retomada_com_fallback_completo_nao_repete_espera_429(monkeypatch, tmp_path):
+    chamadas = []
+    monkeypatch.setattr(piloto, "_sintetizar_cena",
+                        _fake_por_provedor(chamadas, falhar_a_partir_de=1))
+    destino = tmp_path / "saida"
+    roteiro = _roteiro_tres()
+    piloto.preparar_narracao(roteiro, destino, False, TEMPLATE_GEMINI)
+    chamadas.clear()
+    n = piloto.preparar_narracao(roteiro, destino, False, TEMPLATE_GEMINI)
+    assert chamadas == []
+    assert n["provedor_tts"] == "edge" and n["fallback_tts"] == "gemini 429"
+    roteiro["cenas"][1]["fala"] = "Different words."
+    piloto.preparar_narracao(roteiro, destino, False, TEMPLATE_GEMINI)
+    assert chamadas[0][0] == "gemini"
+
+
+def test_ajuste_da_janela_preserva_cache_e_sincronia(monkeypatch, tmp_path):
+    chamadas = []
+
+    def sintetizar(fala, destino, voz, template, *, orcamento=None):
+        chamadas.append(fala)
+        piloto._silencio_mp3(destino, 10.0)
+        return piloto.distribuir_palavras(fala, 10.0), 10.0, 10.0
+
+    monkeypatch.setattr(piloto, "_sintetizar_cena", sintetizar)
+    roteiro = {"cenas": [{"id": "s01", "fala": "one two three"}]}
+
+    def gerar(janela):
+        return piloto.preparar_narracao(
+            roteiro, tmp_path, False, {**TEMPLATE_GEMINI, "janela_narracao_s": janela})
+
+    for janela in [(8, 9.5), (10.5, 12), (8, 9.5)]:
+        n = gerar(janela)
+        assert janela[0] <= n["duracao_s"] <= janela[1]
+        assert n["palavras"][-1]["fim"] == pytest.approx(n["duracao_s"], abs=0.05)
+        assert n["cenas"][0]["fim"] == n["duracao_s"]
+    with pytest.raises(ValueError, match="ritmo excessivo"):
+        gerar((4, 6))
+    assert chamadas == ["one two three"]

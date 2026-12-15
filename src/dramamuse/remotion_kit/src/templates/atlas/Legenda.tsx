@@ -39,9 +39,9 @@ export const Legenda: React.FC<Props> = ({ palavras }) => {
     <div
       style={{
         position: "absolute",
-        left: 40,
-        right: 40,
-        top: "70%",
+        left: 64,
+        right: 64,
+        top: "76%",
         display: "flex",
         justifyContent: "center",
         pointerEvents: "none",
@@ -51,6 +51,7 @@ export const Legenda: React.FC<Props> = ({ palavras }) => {
     >
       <span
         style={{
+          maxWidth: "100%",
           fontFamily: '"Arial Black", Arial, Helvetica, sans-serif',
           fontWeight: 900,
           fontSize: fonte,
@@ -58,9 +59,9 @@ export const Legenda: React.FC<Props> = ({ palavras }) => {
           letterSpacing: "2px",
           textAlign: "center",
           color: "#fff8e8",
-          WebkitTextStroke: "10px #14060a",
+          WebkitTextStroke: "11px #14060a",
           paintOrder: "stroke fill",
-          textShadow: "0 8px 26px rgba(0,0,0,0.9)",
+          textShadow: "0 10px 30px rgba(0,0,0,0.95)",
         }}
       >
         {texto}

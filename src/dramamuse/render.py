@@ -14,6 +14,7 @@ import time
 import types
 import unicodedata
 
+from .utils import linha_concat
 from .contrato import (
     CONTRATO,
     GANCHO_FIM_FRAMES,
@@ -432,7 +433,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
         lista = f"{saida}.lista.txt"
         with open(lista, "w") as f:
             for s in segs:  # ordem [0..n-1], apesar do render paralelo (OIT-79)
-                f.write(f"file '{os.path.abspath(s)}'\n")
+                f.write(linha_concat(s))
         video = f"{saida}.video.mp4"
         _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                 "-i", lista, "-c", "copy", video])
@@ -1178,6 +1179,9 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
     lim = f"{total:.3f}"
     segs: list[str] = []
     temp_gradacao = ""
+    # Intermediários sem perdas ocupam mais disco. A saída mantém o encoder final.
+    intermediario = (["-preset", "ultrafast", "-crf", "0", "-threads", "4"]
+                     if os.getenv("DRAMAMUSE_SEGMENTOS_SEM_PERDA") == "1" else [])
     try:
         # Copia graduada em /tmp: o PNG pago (sha256 no `recuperacao.json`) nao muda.
         # Cartela (`capa.desenhar_cartela`) ja nasce na paleta: fica como esta.
@@ -1201,12 +1205,12 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                                                    camera=str(t.get("camera", "neutra")),
                                                    edicao_impacto=edicao_impacto),
                              "-frames:v", str(frames), "-c:v", "libx264",
-                             "-pix_fmt", "yuv420p", seg])
+                             "-pix_fmt", "yuv420p", *intermediario, seg])
         _rodar_segmentos(comandos)
         lista = f"{saida}.lista.txt"
         with open(lista, "w") as f:
             for s in segs:  # ordem [0..n-1], apesar do render paralelo (OIT-79)
-                f.write(f"file '{os.path.abspath(s)}'\n")
+                f.write(linha_concat(s))
         video = f"{saida}.video.mp4"
         _rodar(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                 "-i", lista, "-c", "copy", video])

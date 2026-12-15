@@ -645,7 +645,7 @@ export const Stage: React.FC<{
         style={{
           pointerEvents: "none",
           background:
-            "radial-gradient(circle at 50% 46%, rgba(255,226,190,0.26) 0%, rgba(255,226,190,0.14) 42%, rgba(255,226,190,0.04) 62%, transparent 78%)",
+            "radial-gradient(circle at 50% 46%, rgba(255,226,190,0.32) 0%, rgba(255,226,190,0.21) 42%, rgba(255,226,190,0.07) 62%, transparent 78%)",
         }}
       />
 
@@ -657,7 +657,7 @@ export const Stage: React.FC<{
           background:
             palette === "paper"
               ? "radial-gradient(circle at 50% 45%, transparent 22%, rgba(12,9,6,0.72) 70%, rgba(12,9,6,0.86) 100%)"
-              : "radial-gradient(circle at 50% 45%, transparent 22%, rgba(0,0,0,0.88) 70%, rgba(0,0,0,0.94) 100%)",
+              : "radial-gradient(circle at 50% 45%, transparent 32%, rgba(0,0,0,0.68) 70%, rgba(0,0,0,0.9) 100%)",
         }}
       />
     </AbsoluteFill>
@@ -759,14 +759,7 @@ export const CutoutSticker: React.FC<{
   const subtleRot = rotateDeg + Math.sin(localFrame * 0.045) * 1.4;
   // Regra 6: o recorte nunca nasce invisivel no primeiro quadro da batida
   // (o filtro do contact sheet cai justamente ali e lia "plano vazio").
-  // `reframe` (punch/lado/espelho) e corte seco: nasce opaco, sem o fade de
-  // entrada de 2 quadros que denunciaria uma animacao.
-  const opacity = continuous || reframe
-    ? 1
-    : interpolate(localFrame, [0, 2], [0.86, 1], {
-        extrapolateRight: "clamp",
-        easing: Easing.out(Easing.cubic),
-      });
+  const opacity = 1;
 
   // Regra 1: a caixa inteira (largura E altura) fica na zona do palco. A
   // altura vem do manifesto quando o montador conhece o asset; sem ela o kit
@@ -812,7 +805,7 @@ export const CutoutSticker: React.FC<{
     if (from === "right") {
       offsetX = interpolate(progress, [0, 1], [Math.min(180, folgaDir), 0]);
     }
-    if (from === "scale") scale = interpolate(progress, [0, 1], [0.62, 1]);
+    if (from === "scale") scale = interpolate(progress, [0, 1], [0.88, 1]);
   }
 
   // Regra 10: FLIP curto — o recorte que continua comeca na caixa da batida
@@ -964,7 +957,7 @@ export const KineticTitle: React.FC<{
   // Regra 13: entrada por mascara (revelacao de baixo para cima), nunca fade.
   // Rodada 5: a saida tambem e por mascara (fecha de cima para baixo) e a
   // opacidade fica 1 do inicio ao fim; o texto sai inteiro, sem ficar cinza.
-  const alturaRevelada = (1 - p) * 100;
+  const alturaRevelada = hold === TITLE_GANCHO_HOLD_FRAMES ? 0 : (1 - p) * 100;
   const saida = interpolate(local, [hold, hold + TITLE_EXIT_FRAMES], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
@@ -1865,7 +1858,7 @@ export const SyncedCaptions: React.FC<{
   const local = frame - active.startFrame;
   const duracao = active.endFrame - active.startFrame;
   const op = duracao > CAPTION_FADE_FRAMES
-    ? interpolate(local, [0, CAPTION_FADE_FRAMES], [0.4, 1], {
+    ? interpolate(local, [0, CAPTION_FADE_FRAMES], [0.9, 1], {
         extrapolateRight: "clamp",
         easing: Easing.out(Easing.cubic),
       })
@@ -1889,15 +1882,19 @@ export const SyncedCaptions: React.FC<{
     const base = caixaRef.current;
     if (!fundo || !base) return;
     const baseRect = base.getBoundingClientRect();
+    // O player mede em pixels de tela, mas o destaque usa pixels da composição.
+    if (!baseRect.width || !baseRect.height) return;
+    const sx = base.offsetWidth / baseRect.width;
+    const sy = base.offsetHeight / baseRect.height;
     const medir = (indice: number) => {
       const elemento = base.querySelector<HTMLElement>(`[data-palavra="${indice}"]`);
       if (!elemento) return null;
       const r = elemento.getBoundingClientRect();
       return {
-        left: r.left - baseRect.left,
-        top: r.top - baseRect.top,
-        width: r.width,
-        height: r.height,
+        left: (r.left - baseRect.left) * sx,
+        top: (r.top - baseRect.top) * sy,
+        width: r.width * sx,
+        height: r.height * sy,
       };
     };
     const atual = medir(palavraAtiva);

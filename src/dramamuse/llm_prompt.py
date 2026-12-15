@@ -50,6 +50,9 @@ SYSTEM_EN = (
     "Choose a culturally grounded folklore creature and setting appropriate to the brief. "
     "Tell original fiction without claiming true events, real people or explicit years. "
     "All humans are adults. Night or before dawn. No gore, torture, hate or graphic violence. "
+    "Write for retention on a single causal chain: open on the wrong thing already happening, "
+    "keep one concrete question unanswered until the twist, make every scene change the "
+    "situation, and close on a changed image of the opening or on a new present threat. "
     "Return only valid JSON."
 )
 
@@ -78,6 +81,8 @@ REGRAS_GANCHO_EN = (
     "subject, in close-up or medium shot, with the deep red accent on the wrong "
     "detail; a scenery-only or atmosphere-only shot is not a hook image. Name the "
     "creature or the concrete threat in both image descriptions. "
+    "The first three seconds also say who is in danger and what they lose if the "
+    "rule is broken; no backstory and no establishing shot before that. "
 )
 
 REGRAS_GANCHO_SOBREVIVENCIA_EN = (
@@ -86,6 +91,8 @@ REGRAS_GANCHO_SOBREVIVENCIA_EN = (
     "'If the whistle sounds distant, he stands right behind you.'). Zero backstory, "
     "zero location setup ('In rural...', 'Legend says...', 'One night...'), zero "
     "generic warnings starting with never/don't/beware, and zero rhetorical questions. "
+    "A country or legend region named by the brief is allowed once as grounded "
+    "context, never as a travel description. "
     "Follow in seconds 3-5 with a concrete sensory escalation that opens a mystery "
     "loop. gancho_tela.imagem_frame0 and the anchor-0 image of scene 1 show the "
     "creature or anomaly in tight close-up with deep red accent on the wrong detail. "
@@ -117,43 +124,329 @@ REGRAS_NARRADOR_ANIMADO = (
     "the brand mascot. "
 )
 
+# Direção editorial do T1 (template de vídeo `dossie` com roteiro `espelho`).
+# Substitui a referência genérica ao "modelo Pontianak": o que o modelo precisa
+# saber é o motor de retenção, não o nome da pesquisa.
+DIRECAO_T1_EN = (
+    "T1 STORY ENGINE (one night, one narrator, one place, one rule): "
+    "(1) 0-3s: the first spoken sentence shows the wrong thing already in motion, "
+    "at most 10 words, with the threat visible in frame 0. "
+    "(2) 3-10s: say who is in danger and what they lose; no biography. "
+    "(3) Every 6-8s open a concrete question and answer the previous one; each "
+    "scene ends on a small turn, never on a summary. "
+    "(4) Include one failed physical attempt that makes the danger worse. "
+    "(5) Plant one concrete clue in the first third and pay it off at the twist "
+    "through an action, not an explanation. "
+    "(6) The narrator makes an active choice with a cost. "
+    "(7) Close on a new present threat or on the opening image with a changed "
+    "meaning; the final line must not restate the title or ask the viewer a "
+    "generic question. "
+    "COHESION: one causal chain from hook to ending; keep objects, access, "
+    "geography and the supernatural rule consistent; state the rule before it is "
+    "used; no new entity or ability after the midpoint; cause "
+    "before effect; never repeat a beat with different words. "
+)
 
-def _prompt_avulso(tema: str, ct, template_video: str | None = None) -> str:
+# Batidas dos pilotos em inglês editorial. O catálogo mistura PT e EN e não é
+# alterado: aqui a mesma ordem de batidas vira direção executável e compatível
+# com `abertura.py` e com os validadores de formato.
+_BATIDAS_POR_ROTEIRO: dict[str, tuple[str, ...]] = {
+    "sobreviva": (
+        "hook 0-3s with the creature on screen. would_you = a concrete threat "
+        "closing in, then 'Would you survive this? One of the monsters has "
+        "escaped: the <creature> of <place>'. atlas = 'In <country>, <signal>' "
+        "then the survival order in CAPS.",
+        "appearance in 2-3 concrete traits and where it lives",
+        "how it hunts: one sensory signal that it is near; if it fits, it "
+        "imitates someone trusted",
+        "survival rule with a ritual protection: 'If you hear X, do Y. Never Z.'",
+        "close: the question 'Would you have survived?' or an order in CAPS",
+    ),
+    "top5": (
+        "hook 0-3s: a concrete in-scene threat, then 'Five Brazilian legends "
+        "that...' with the five creatures in frame 0",
+        "5 cards of 15-18s in rising fear order: name and place, one visual "
+        "trait, the lethal detail, the protection rule",
+        "the last card is the strongest and must not introduce a new rule",
+        "close: 'Which one would you not survive?'",
+    ),
+    "duelo": (
+        "X vs Y. Who wins? with both creatures in frame 0 (a Brazilian legend "
+        "against a famous outside one when possible)",
+        "round 1 X: power, how it hunts, traditional weakness",
+        "round 2 Y: the same three beats",
+        "clash in 3 action beats that exploit the stated weaknesses",
+        "verdict with a turn decided by the folklore weakness",
+        "close: 'Who do you think wins?'",
+    ),
+    "pesadelo": (
+        "0-5s: the creature visible plus 'In <place>, <who> learns one rule: "
+        "<rule>'",
+        "lore 5-30s: 2-3 traits, what it does, the traditional protection",
+        "encounter 30s-2:30: a broken rule, danger imitating a known voice, an "
+        "adult protecting with the ritual",
+        "escape 2:30-2:50: the protection works only barely, with a physical sign",
+        "last 5s: the threat returns today, close to the narrator; one short "
+        "sentence, no question",
+    ),
+}
+
+_ABERTURA_POR_ROTEIRO: dict[str, str] = {
+    "sobreviva": (
+        "OPENING (sobreviva): sentence 1 is a concrete physical threat closing in "
+        "on the viewer, at most 10 words. would_you variant: put the exact "
+        "challenge 'Would you survive this?' and 'One of the monsters has escaped' "
+        "in sentences 2-3, never as sentence 1; name the creature and the place "
+        "by the third sentence. atlas variant: after the action say 'In <country>, "
+        "<signal>.' with the country and the concrete signal, at most 10 words; "
+        "when the country begins with an article (for example 'the Philippines'), "
+        "do not start with 'In the' — lead with the signal and name the country "
+        "later in the same sentence, because the local opening gate rejects a "
+        "scenery prefix. Next give the exact survival order in CAPS; "
+        "show what happens to someone who breaks it. Do not use "
+        "'Would you survive this?' or 'One of the monsters has escaped' in the "
+        "atlas variant; those belong only to the other variant. Make the threat "
+        "act on the viewer within 7 seconds. "
+    ),
+    "top5": (
+        "OPENING (top5): sentence 1 is a concrete in-scene threat or strange "
+        "track, at most 10 words. The count line 'Five Brazilian legends' and, "
+        "in the question variant, the question come after that first concrete "
+        "statement, never as sentence 1. Put the creature named in the hook in "
+        "both gancho_tela.imagem_frame0 and the anchor-0 image of scene 1. Then "
+        "run the five cards in rising fear order; each card says its name, "
+        "place, one visual, the lethal detail and the protection out loud, and "
+        "the last card is the strongest without adding a new rule. "
+    ),
+    "duelo": (
+        "OPENING (duelo): sentence 1 is a concrete clash image, at most 10 "
+        "words. Sentence 2 names both fighters and asks 'Who wins?'. Never open "
+        "on the question or on a tale framing. Put one named fighter in both "
+        "gancho_tela.imagem_frame0 and the anchor-0 image of scene 1. State each "
+        "side's power, hunt and weakness in its own round before the clash, and "
+        "make every clash move exploit a weakness already stated. "
+    ),
+    "pesadelo": (
+        "OPENING (pesadelo): sentence 1 is the concrete threat or the trusted "
+        "voice at the door, at most 10 words. Serie variant: put 'Who is it "
+        "tonight?' as the next sentence, inside the first 95 characters, never "
+        "as sentence 1. Then say 'In <place>, you learn one rule: <rule>' in the "
+        "same opening scene; when the place begins with an article (for example "
+        "'a backland town'), never make that the first sentence, because the "
+        "local opening gate rejects a scenery prefix. Make the threat act within "
+        "7 seconds. "
+    ),
+}
+
+_RETENCAO_POR_ROTEIRO: dict[str, str] = {
+    "sobreviva": (
+        "RETENTION: one creature, one place, one night. State the rule before it "
+        "is tested, show one signal of approach and one failed escape, and let "
+        "the ending answer the opening rule: the viewer must be able to replay "
+        "the first line with a new meaning. "
+    ),
+    "top5": (
+        "RETENTION: each card is a closed loop (name, place, one visual, one "
+        "lethal detail, one protection) and the fear must rise card by card; no "
+        "two cards may share the same rule; the last card is the strongest, not "
+        "a new mechanism. "
+    ),
+    "duelo": (
+        "RETENTION: each round states power, hunt and weakness; every clash beat "
+        "exploits a weakness already stated; the verdict turns on the folklore "
+        "weakness, never on a new power, and the losing side must have a real "
+        "chance until the last clash. "
+    ),
+    "pesadelo": (
+        "RETENTION: one broken rule drives the whole night; the danger escalates "
+        "by imitating a trusted voice; the protection works only barely; the "
+        "last line brings the threat to today, close to the narrator. "
+    ),
+}
+
+_CAMPOS_POR_ROTEIRO: dict[str, str] = {
+    "sobreviva": (
+        "REQUIRED JSON FIELDS: criatura, local, gancho, desfecho, gancho_tela; "
+        "atlas variant also needs pais, sinal and ordem (ordem in CAPS). "
+    ),
+    "top5": (
+        "REQUIRED JSON FIELDS: criatura list is not needed; include each card's "
+        "facts in its spoken scene (name, place, visual, lethal detail, "
+        "protection, fear rank 1-5) and the exact closing question. "
+    ),
+    "duelo": (
+        "REQUIRED JSON FIELDS: duelo with x and y, each having nome, poder, "
+        "caca, fraqueza, fraqueza_detalhe; veredito with vencedor and virada. "
+    ),
+    "pesadelo": (
+        "REQUIRED JSON FIELDS: criatura, local, quem, regra, gancho_tela; the "
+        "spoken beats are abertura, lore, encontro, fuga, fecho. "
+    ),
+}
+
+_CENAS_POR_ROTEIRO: dict[str, str] = {
+    "sobreviva": (
+        "SCENES: spread the five beats across the scene count; keep the hook in "
+        "scene 1 and the closing line in the last scene. "
+    ),
+    "top5": (
+        "SCENES: exactly seven — one hook, five cards, one closing question; "
+        "each card is its own scene. "
+    ),
+    "duelo": (
+        "SCENES: exactly eight — hook, round X, round Y, three clash beats, "
+        "verdict, closing question. "
+    ),
+    "pesadelo": (
+        "SCENES: spread the five beats across the scene count; the opening scene "
+        "holds the creature, the rule and the series question. "
+    ),
+}
+
+_REGRA_FORMATO_COMUM = (
+    "COHESION: one causal chain from hook to ending; every scene changes the "
+    "situation; keep objects, access, geography and the rule consistent; plant "
+    "the clue before the twist; no new entity or ability after the midpoint; "
+    "cause before effect; never repeat a beat with different words. "
+    "State the rule before it is used and never make the first spoken sentence a "
+    "restatement of the title. "
+)
+
+
+def _regras_abertura_formato(formato: dict) -> str:
+    """Abertura compatível com o formato e com o portão local de `abertura.py`."""
+    return _ABERTURA_POR_ROTEIRO.get(formato["template"], REGRAS_GANCHO_EN)
+
+
+def _rubrica_formato(formato: dict) -> str:
+    return (
+        f"Judge this {formato['nome']} episode as a {formato['template']} "
+        "format, not as a single-protagonist story: score the opening friction, "
+        "how fast the concrete threat escalates, whether every rule is stated "
+        "before it is used, whether each beat adds new information, and how the "
+        "ending earns the comment. Do not reject for word count or duration; "
+        "reject vague hooks, repeated beats and contradictions."
+    )
+
+
+def _instrucoes_formato(formato: dict) -> tuple[str, str]:
+    """Duracao/alvo de palavras e bloco editorial de um roteiro piloto."""
+    from .roteiros import registro as roteiros_registro
+
+    duracao = formato.get("duracao_s")
+    alvo = roteiros_registro.alvo_palavras(formato)
+    if duracao and alvo:
+        lo, hi = duracao
+        instrucao = (
+            f"For this format aim for {alvo[0]}-{alvo[1]} words so the narration "
+            f"lands in its {lo:g}-{hi:g}s target, replacing the generic duration "
+            "reference. The word band is the enforced pre-render proxy; the "
+            "seconds stay flexible, so never trade causality, clarity or natural "
+            "speech for an exact count. ")
+    elif duracao:
+        lo, hi = duracao
+        instrucao = (
+            f"For this format aim for a narration of {lo:g}-{hi:g}s, replacing the "
+            "generic duration reference. Keep the seconds flexible and protect the "
+            "causal chain over an exact count. ")
+    else:
+        instrucao = ("Keep the narration natural; this format has no fixed duration. ")
+    template = formato["template"]
+    linhas = [f"FORMAT {formato['nome']} ({template} "
+              f"v{formato['versao']}):"]
+    batidas = _BATIDAS_POR_ROTEIRO.get(template, tuple(formato.get("batidas") or ()))
+    if batidas:
+        texto_batidas = " ".join(f"({i}) {b}"
+                                 for i, b in enumerate(batidas, 1))
+        linhas.append("Follow these story beats in order, spreading them across "
+                      "the scenes; split a beat across two scenes only to give "
+                      "each image a distinct visible moment: " + texto_batidas)
+    if formato.get("variantes"):
+        variantes = ", ".join(f"{slot}={opcao}"
+                              for slot, opcao in formato["variantes"].items())
+        linhas.append("Use these chosen variants exactly: " + variantes + ".")
+    linhas.append(_regras_abertura_formato(formato))
+    linhas.append(_RETENCAO_POR_ROTEIRO.get(template, ""))
+    linhas.append(_CENAS_POR_ROTEIRO.get(template, ""))
+    linhas.append(_REGRA_FORMATO_COMUM)
+    linhas.append(_CAMPOS_POR_ROTEIRO.get(template, ""))
+    linhas.append(
+        "Start each of the first two scenes with a sentence of at most ten words. "
+        "Within seven seconds show a consequence of the threat, and bring that "
+        "same detail back in the ending with a changed meaning.")
+    return instrucao, " ".join(linha for linha in linhas if linha)
+
+
+def _prompt_avulso(tema: str, ct, template_video: str | None = None,
+                   formato: dict | None = None) -> str:
     from .estilo_xilogravura import ESTILO
+
+    if formato is not None:
+        duracao_alvo, bloco_formato = _instrucoes_formato(formato)
+    else:
+        duracao_alvo = (
+            f"Aim for {ct.palavras[0]}-{ct.palavras[1]} words, about "
+            f"{ct.duracao_alvo_s:g}s; these are flexible references, never "
+            "sacrifice coherence or natural narration. ")
+        bloco_formato = ""
+    if template_video == "atlas":
+        bloco_formato += (
+            " Use seven or eight scenes. Scene one starts with immediate action, "
+            "then names the country and the audible signal and states a short "
+            "UPPERCASE command. Scene two demonstrates the signal. Show three "
+            "or four escalating encounters, repeat the exact command in the "
+            "penultimate scene and close with its consequence.")
+    elif template_video == "ficha":
+        bloco_formato += (
+            " Give three visible identifying details. In the penultimate scene "
+            "state one survival rule in under 65 characters. End with a single "
+            "spoken question under 65 characters.")
+    elif template_video == "roleta":
+        bloco_formato += (
+            " In scene one start with 3-5 words of physical danger, then ask "
+            "'Would you survive this?' End the scene there. Introduce the "
+            "escaped creature by name and place in scene two.")
+    narrador = REGRAS_NARRADOR_ANIMADO
+    rubrica = ct.regras.rubrica
+    if formato:
+        rubrica = _rubrica_formato(formato)
+        narrador = ("The green hoodie mascot appears on screen. Do not mention age "
+                    "in narration. Other human characters are adults. ")
+    abertura = (_regras_abertura_formato(formato) if formato
+                else f"{regras_gancho_en()} {DIRECAO_T1_EN}")
     return (
         f"Write one new standalone story. Brief or job identity: {tema}. "
         "If only an avulso date is provided, invent the premise, creature and location yourself. "
-        "Follow the researched Pontianak editorial template: one uncanny rule or concrete event "
-        "in the opening; then a named protagonist and stakes; sensory manifestation; a failed "
-        "physical attempt, repeated tension and worsening danger; a clue planted early and paid "
-        "off in an earned twist near the final quarter, shown through action; an active choice "
-        "with a cost; resolution and a new concrete present threat or ambiguity. "
-        "Keep possession of objects, geography, access, rules and cause/effect consistent. "
+        + (bloco_formato + " " if formato else "")
+        + "Keep possession of objects, geography, access, rules and cause/effect consistent. "
         "Natural spoken prose with and/so/then/but transitions and varied sentence lengths. "
         "Avoid more than two isolated short sentences, encyclopedia definitions, exposition "
         "dumps, colon reveals, announcing the scare, suddenly as a shortcut, mechanical "
         "first/second/third repetition, literal mirrored endings, abstract adjectives without "
         "physical action, or a hook that assumes a previous viewer. "
-        + (REGRAS_NARRADOR_ANIMADO if template_video == "animado" else "")
-        + f"{regras_gancho_en()}"
-        "Frame-zero hook text (gancho_tela.texto) is a complete, self-contained phrase or "
+        + (narrador if template_video in ("animado", "roleta") else "")
+        + ("" if formato else abertura)
+        + "Frame-zero hook text (gancho_tela.texto) is a complete, self-contained phrase or "
         "clause, no spoiler, up to six words, never ending on a function word (article, "
         "preposition, conjunction or open contraction). Put a physical action in every scene. "
-        f"{ct.regras.rubrica} {REGRAS_ANTI_SLOP_EN} "
-        f"Aim for {ct.palavras[0]}-{ct.palavras[1]} words, about {ct.duracao_alvo_s:g}s; "
-        "these are flexible references, never sacrifice coherence or natural narration. "
+        f"{rubrica} {REGRAS_ANTI_SLOP_EN} "
+        f"{duracao_alvo}"
         f"Use {ct.cenas[0]}-{ct.cenas[1]} scenes, each with fala (English), estilo_voz and "
         "exactly two imagens objects: ancora (0 to 1), descricao, personagens ("
-        + ("adult ages for adult characters; the first-person narrator is the brand "
+        + ("adult characters apart from the brand mascot, who is never a separate asset"
+           if formato and template_video in ("animado", "roleta") else
+           "adult ages for adult characters; the first-person narrator is the brand "
            "mascot, a boy about 10, and is never described as a separate character"
-           if template_video == "animado" else "adult ages")
+           if template_video in ("animado", "roleta") else "adult ages")
         + "), enquadramento. Each image depicts its spoken beat; maintain character appearances "
         f"within this story. All descriptions start with {ESTILO}. "
         "Palette exclusively black, off-white and deep red; no photographic or amber palette. "
         "Other JSON fields: titulo, estrutura, criatura, local, gancho, tipo_twist, desfecho, "
         "cena_virada (1-based number of the scene where the twist lands, between 2 and the "
         "scene count), "
-        "rehook (actual spoken line), loop_fim_inicio, loop_bridge, humor_bgm (one of "
+        + ("" if formato else
+           "rehook (actual spoken line), loop_fim_inicio, loop_bridge, ")
+        + "humor_bgm (one of "
         "relato_sobrenatural, caso_estranho, terror_psicologico, noturno_neutro), "
         "gancho_tela (object with texto and imagem_frame0 in the same woodcut style). "
         f'metadados: titulo_post (up to 100 characters, format "<Title> | {capa.SERIE_PADRAO}", '
@@ -248,9 +541,10 @@ def _prompt_usuario(tema: str, ct) -> str:
     )
 
 
-def _prompt_usuario_en(tema: str, ct, template_video: str | None = None) -> str:
+def _prompt_usuario_en(tema: str, ct, template_video: str | None = None,
+                       formato: dict | None = None) -> str:
     """Pedido do roteiro EN independente (2 imagens por cena e ancora)."""
-    return _prompt_avulso(tema, ct, template_video=template_video)
+    return _prompt_avulso(tema, ct, template_video=template_video, formato=formato)
 
 
 def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
@@ -420,3 +714,18 @@ def _modelo_local_en(tema: str) -> dict:
         },
         "humor_bgm": "noturno_neutro",
     }, tema)
+
+SYSTEM_EN_PILOTO = (
+    f'Write a standalone English folklore short for "{capa.SERIE_PADRAO}". '
+    "Use the requested story format, point of view and ending. Ground the "
+    "fiction in local folklore. The first spoken sentence is concrete and "
+    "in-scene, at most ten words; when the format requires a country, list or "
+    "question line, it must still carry the signal or the threat, come after a "
+    "concrete statement, and never become a travel or encyclopedia line. Keep "
+    "one causal chain, one night and a consistent geography; every scene must "
+    "change the situation; state a rule before using it and introduce no new "
+    "entity after the midpoint. No real people, true-event claims, explicit years, "
+    "gore, torture, hate or graphic violence. Set it at night or before dawn. "
+    "All humans except the animated brand mascot are adults. Return only valid JSON. "
+    + REGRAS_ANTI_SLOP_EN
+)

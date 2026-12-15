@@ -1,0 +1,69 @@
+{
+  "formato": "r4",
+  "template": "pesadelo",
+  "titulo": "The Borrowed Voice",
+  "comentario_fixado": "What would you ask through the locked door?",
+  "descricao": "A creature outside learns the voice of your mother, and the only defense is your full name and a line of salt.",
+  "criatura": "The Borrowed Voice",
+  "local": "a backland town in Bahia",
+  "quem": "you",
+  "regra": "when your mother calls from the yard after dark, do not answer until she says your full name twice",
+  "variantes": {
+    "abertura": "serie",
+    "pessoa": "segunda",
+    "ritmo": "rapido"
+  },
+  "falas": [
+    {
+      "beat": "abertura",
+      "texto": "Your mother's voice slips under the door. Who is it tonight? In a backland town in Bahia, you learn one rule. When your mother calls from the yard after dark, do not answer until she says your full name twice."
+    },
+    {
+      "beat": "lore",
+      "texto": "The Borrowed Voice learns your mother's cough. It can even hum the little tune she sings when she looks for her keys. But it never gets a full name right twice. You keep a bowl of coarse salt beside the latch. Your father lays the scissors open across the rim, ready to catch a thread. Every Friday he changes the salt. This Friday you notice a single black hair in it."
+    },
+    {
+      "beat": "encontro",
+      "texto": "At nine, your mother calls from the yard. You are washing dishes, and without thinking you call back. You keep both hands in the dishwater so the plates will not rattle. A wet footprint appears on the kitchen floor, heel first, and the voice asks you to slide the bolt. It says your full name perfectly. Your father steps between you and the door and holds up two fingers.\nOutside, the voice starts again: your first name, your middle name, then the little cough. A dark thread slides under the door toward your bare ankle. Your father reaches for the scissors."
+    },
+    {
+      "beat": "fuga",
+      "texto": "You spill half the salt across the threshold. Your father closes the scissors on the thread. The cut end curls around the blades, still humming the song your mother used to sing. A second footprint forms beside the first, and both point into the house. He makes you stand on a chair while he pours a circle of salt around its legs. The chair legs scrape the tiles, and no one in the house breathes.\nYou stay there until dawn. When your mother comes home from the night shift, she says your full name twice before she touches the door. The salt has turned black, and inside the circle a third footprint is drying."
+    },
+    {
+      "beat": "fecho",
+      "texto": "Today you hear your own voice outside her window. It gets her name right twice."
+    }
+  ],
+  "gancho_tela": "Her voice slips under doors",
+  "planos": [
+    [
+      "The Borrowed Voice slips under a locked wooden kitchen door in Bahia as a black shadow shaped like a woman's fingers. A thin red line of light runs under the door",
+      "A silhouette calling from the yard"
+    ],
+    [
+      "A shadow leaning toward an open window",
+      "Open scissors standing in a bowl of coarse salt"
+    ],
+    [
+      "A wet footprint appearing beside a sink full of plates",
+      "A father raising two fingers in warning"
+    ],
+    [
+      "A dark thread sliding under the wooden door",
+      "Scissors closing on the thread beside an ankle"
+    ],
+    [
+      "Blackened salt scattered at the threshold",
+      "A father pouring a circle of salt around a chair"
+    ],
+    [
+      "A mother at the front door before dawn",
+      "A third footprint drying inside the ring of salt"
+    ],
+    [
+      "The Borrowed Voice waiting outside the mother's window",
+      "Two breath marks on the glass"
+    ]
+  ]
+}

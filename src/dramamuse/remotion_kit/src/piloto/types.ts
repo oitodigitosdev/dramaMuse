@@ -202,6 +202,27 @@ export type GanchoCfg = {
   tremor: boolean;
 };
 
+export type RoletaCriatura = {
+  id: string;
+  nome: string;
+  epiteto: string;
+};
+
+export type RoletaCfg = {
+  pergunta: string;
+  cor: string;
+  criaturas: RoletaCriatura[];
+  escolhida: RoletaCriatura;
+  indice: number;
+  /** Asset (recorte) da criatura sorteada, para o retrato da revelação. */
+  asset: string;
+  imagem: string;
+  /** Segundos absolutos da abertura. */
+  ini: number;
+  revelar_em: number;
+  fim: number;
+};
+
 export type PilotoProps = {
   estilo: Estilo;
   fps: number;
@@ -211,6 +232,12 @@ export type PilotoProps = {
   audio: string;
   palavras: Palavra[];
   cenas: CenaCfg[];
+  /** T5 Roleta: abertura animada que sorteia e revela a criatura da noite. */
+  roleta?: RoletaCfg;
+  elenco?: {
+    formato: "top5" | "duelo";
+    figuras: {nome: string; src: string; cena: number}[];
+  };
   /** Loop final: a cena e o quadro que fecham o vídeo (igual ao 1º quadro). */
   loop?: { cena: string; frame: number };
 };
