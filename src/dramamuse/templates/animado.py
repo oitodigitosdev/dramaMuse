@@ -686,49 +686,57 @@ def montar_minimo(roteiro: dict, *, dry_run: bool, pasta=None,
     fala: a pergunta é a primeira fala, a escolha é explícita e as alternativas
     da roda são plausíveis e nunca renderizadas.
     """
+    def _finalizar(candidato: dict) -> dict:
+        if roleta:
+            candidato = _com_roleta(candidato, roteiro)
+            PILOTO._validar_roteiro_minimo(candidato)
+        return candidato
+
     falas_roteiro = _falas_do_roteiro(roteiro)
     salvo = _minimo_salvo(pasta, roteiro, falas_roteiro)
     if salvo is not None:
-        minimo = salvo
-    elif dry_run:
-        minimo = _minimo_dry_run(roteiro)
-    else:
-        from .. import llm
+        try:
+            return _finalizar(salvo)
+        except ValueError:
+            # Cache incompatível (ex.: roleta T5 exige um único monstro):
+            # descarta o salvo e remonta pelo dry-run ou pelo LLM.
+            salvo = None
+    if dry_run:
+        return _finalizar(_minimo_dry_run(roteiro))
+    from .. import llm
 
-        mensagens = [
-            {"role": "system", "content": SISTEMA},
-            {"role": "user", "content": _prompt_usuario(roteiro, roleta=roleta)},
-        ]
-        ultimo_erro: Exception | None = None
-        minimo = None
-        for tentativa in range(2):
-            texto = llm.completar(mensagens)
-            try:
-                dados_llm = _extrair_json(texto)
-                # A roda do T5 é montada pelo adaptador a partir do asset
-                # `monstro`; um bloco `roleta` vindo do LLM nunca é aceito.
-                dados_llm.pop("roleta", None)
-                minimo = _preparar_minimo(dados_llm, roteiro, falas_roteiro)
+    mensagens = [
+        {"role": "system", "content": SISTEMA},
+        {"role": "user", "content": _prompt_usuario(roteiro, roleta=roleta)},
+    ]
+    ultimo_erro: Exception | None = None
+    minimo = None
+    for tentativa in range(2):
+        texto = llm.completar(mensagens)
+        try:
+            dados_llm = _extrair_json(texto)
+            # A roda do T5 é montada pelo adaptador a partir do asset
+            # `monstro`; um bloco `roleta` vindo do LLM nunca é aceito.
+            dados_llm.pop("roleta", None)
+            minimo = _preparar_minimo(dados_llm, roteiro, falas_roteiro)
+            minimo = _finalizar(minimo)
+            break
+        except ValueError as erro:
+            minimo = None
+            ultimo_erro = erro
+            if tentativa == 1:
                 break
-            except ValueError as erro:
-                ultimo_erro = erro
-                if tentativa == 1:
-                    break
-                mensagens = mensagens + [
-                    {"role": "assistant", "content": texto},
-                    {"role": "user", "content": (
-                        f"The JSON was rejected: {erro}. Reply with the complete "
-                        "corrected minimal JSON object only, keeping the scene lines "
-                        "exactly as in the English script.")},
-                ]
-        if minimo is None:
-            from .. import recuperacao as rec
-            raise rec.Permanente(
-                f"roteiro mínimo reprovado após 2 tentativas: {ultimo_erro}") from ultimo_erro
-    assert minimo is not None
-    if roleta:
-        minimo = _com_roleta(minimo, roteiro)
-        PILOTO._validar_roteiro_minimo(minimo)
+            mensagens = mensagens + [
+                {"role": "assistant", "content": texto},
+                {"role": "user", "content": (
+                    f"The JSON was rejected: {erro}. Reply with the complete "
+                    "corrected minimal JSON object only, keeping the scene lines "
+                    "exactly as in the English script.")},
+            ]
+    if minimo is None:
+        from .. import recuperacao as rec
+        raise rec.Permanente(
+            f"roteiro mínimo reprovado após 2 tentativas: {ultimo_erro}") from ultimo_erro
     return minimo
 
 

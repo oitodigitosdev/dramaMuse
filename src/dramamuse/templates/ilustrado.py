@@ -119,30 +119,51 @@ def _narrar(template, piloto, nativo, pasta, dry_run):
     return tempos
 
 
-def _escrever_legendas(pasta: Path, palavras: list[dict],
-                       por_grupo: int) -> str | None:
-    """Exporta o SRT a partir das marcas de palavra (grupo fixo por template)."""
+def _planejar_legendas(palavras: list[dict], por_grupo: int) -> list[dict]:
+    """Agrupa as marcas sem perder palavras de duração zero nem sobrepor eventos."""
+    filtradas = [p for p in palavras if isinstance(p, dict) and p.get("palavra")]
+    if not filtradas:
+        return []
+    eventos: list[dict] = []
+    pendentes: list[dict] = []
+    for inicio in range(0, len(filtradas), por_grupo):
+        bloco = filtradas[inicio:inicio + por_grupo]
+        palavras_grupo = [{"word": p["palavra"]} for p in bloco]
+        tempos = [(float(p.get("inicio_s") or 0), float(p.get("fim_s") or 0))
+                  for p in bloco]
+        validos = [(ini, fim) for ini, fim in tempos if fim > ini]
+        if not validos:
+            if eventos:
+                eventos[-1]["linhas"][0].extend(palavras_grupo)
+            else:
+                pendentes.extend(palavras_grupo)
+            continue
+        ini = max(validos[0][0], eventos[-1]["fim"] if eventos else 0.0)
+        fim = validos[-1][1]
+        if round(fim, 3) <= round(ini, 3):
+            raise ValueError("marcas de legenda sobrepostas ou sem duração")
+        eventos.append({"inicio": ini, "fim": fim,
+                        "linhas": [pendentes + palavras_grupo]})
+        pendentes = []
+    if pendentes:
+        raise ValueError("palavras de duração zero sem vizinha com duração para o SRT")
+    return eventos
+
+
+def _gravar_legendas(pasta: Path, eventos: list[dict]) -> str | None:
     from .. import subs
 
-    eventos = []
-    for inicio in range(0, len(palavras), por_grupo):
-        grupo = [p for p in palavras[inicio:inicio + por_grupo] if p.get("palavra")]
-        if not grupo:
-            continue
-        ini = float(grupo[0].get("inicio_s") or 0.0)
-        fim = float(grupo[-1].get("fim_s") or 0.0)
-        if fim <= ini:
-            continue
-        eventos.append({
-            "inicio": ini,
-            "fim": fim,
-            "linhas": [[{"word": p["palavra"]} for p in grupo]],
-        })
     destino = pasta / "legendas.srt"
     if not eventos:
         destino.unlink(missing_ok=True)
         return None
     return subs.escrever_srt(eventos, str(destino), preagrupadas=True)
+
+
+def _escrever_legendas(pasta: Path, palavras: list[dict],
+                       por_grupo: int) -> str | None:
+    """Exporta o SRT a partir das marcas de palavra (grupo fixo por template)."""
+    return _gravar_legendas(pasta, _planejar_legendas(palavras, por_grupo))
 
 
 def _metricas(narracao: dict, props: dict, assets) -> dict:
@@ -245,6 +266,8 @@ def renderizar_ilustrado(pasta: str, roteiro: dict, *, template: str,
     validar_linhas = getattr(piloto, "validar_linhas_visiveis", None)
     if callable(validar_linhas):
         validar_linhas(nativo, narracao)
+    eventos_legenda = _planejar_legendas(
+        narracao.get("palavras") or [], int(cfg["grupo_legenda"]))
     assets = getattr(piloto, cfg["preparo"])(
         nativo, pasta_cache, dry_run, custo=custo_runware)
 
@@ -259,8 +282,7 @@ def renderizar_ilustrado(pasta: str, roteiro: dict, *, template: str,
     caminho_props.write_text(
         json.dumps(props, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    _escrever_legendas(pasta_saida, narracao.get("palavras") or [],
-                       int(cfg["grupo_legenda"]))
+    _gravar_legendas(pasta_saida, eventos_legenda)
     metricas = _metricas(narracao, props, assets)
 
     if not dry_run:

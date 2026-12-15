@@ -111,6 +111,118 @@ def test_render_real_incompleto_nao_grava_post(monkeypatch, tmp_path, alteracao)
     assert not list(tmp_path.iterdir())
 
 
+def test_direcao_anexa_resposta_original_antes_da_correcao(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from dramamuse.templates import ilustrado
+
+    roteiro = {"titulo": "Criatura", "cenas": [
+        {"fala": "In Brazil, it roams at night."},
+        {"fala": "It has red eyes."},
+        {"fala": "It has sharp teeth."},
+        {"fala": "People lock their doors."},
+        {"fala": "Never whistle at night."},
+        {"fala": "Will you survive?"},
+    ]}
+    arte = {
+        "criatura": {"nome": "Criatura", "origem": "Folklore", "ameaca": 4,
+                     "linhas": ["a", "b", "c"], "sujeito_imagem": "Criatura"},
+        "regra": "Never whistle at night", "pergunta": "Will you survive?",
+        "fundo_sujeito": "Forest",
+    }
+    respostas = iter(["texto inválido", json.dumps(arte)])
+    vistas = []
+
+    def completar(mensagens, *a, **k):
+        vistas.append([dict(m) for m in mensagens])
+        return next(respostas)
+
+    monkeypatch.setattr(direcao.llm, "completar", completar)
+    monkeypatch.setitem(ilustrado.PILOTOS, "ficha",
+                        SimpleNamespace(validar_roteiro=lambda plano: None))
+
+    plano = direcao.montar("ficha", roteiro, tmp_path, False)
+
+    assert plano["regra"] == "Never whistle at night"
+    assert [m["role"] for m in vistas[1]] == ["system", "user", "assistant", "user"]
+    assert vistas[1][2]["content"] == "texto inválido"
+    assert "Correct the full JSON" in vistas[1][3]["content"]
+
+
+def test_previa_ficha_limita_regra_e_pergunta_em_65_sem_cortar_palavra():
+    regra = "Never open the door after midnight when the red moon rises over the dark hill."
+    pergunta = ("When the red moon rises over the dark hill, "
+                "will you still open the door tonight?")
+    falas = ["In Brazil it waits.", "It has red eyes.", "It has sharp teeth.",
+             regra, pergunta]
+
+    arte = direcao._previa("ficha", {"titulo": "Criatura"}, falas)
+
+    for campo, fala in (("regra", regra), ("pergunta", pergunta)):
+        trecho = arte[campo]
+        assert trecho and len(trecho) <= 65
+        assert fala.startswith(trecho)
+        assert len(fala) == len(trecho) or fala[len(trecho)] in " .?!,"
+        assert trecho in fala
+
+
+@pytest.mark.parametrize("por_grupo", [3, 1])
+def test_srt_t3_t4_preserva_palavra_de_duracao_zero(tmp_path, por_grupo):
+    from dramamuse.templates import ilustrado
+
+    palavras = [
+        {"palavra": "zero", "inicio_s": 0.0, "fim_s": 0.0},
+        {"palavra": "one", "inicio_s": 0.2, "fim_s": 0.6},
+        {"palavra": "zero2", "inicio_s": 0.6, "fim_s": 0.6},
+        {"palavra": "two", "inicio_s": 0.8, "fim_s": 1.2},
+        {"palavra": "zero3", "inicio_s": 1.2, "fim_s": 1.2},
+    ]
+
+    ilustrado._escrever_legendas(tmp_path, palavras, por_grupo)
+    eventos = verificar._eventos_srt(str(tmp_path / "legendas.srt"))
+
+    assert " ".join(e[2] for e in eventos).split() == [
+        p["palavra"] for p in palavras]
+    assert all(fim > ini for ini, fim, _ in eventos)
+    assert all(a[1] <= b[0] for a, b in zip(eventos, eventos[1:], strict=False))
+
+
+def test_palavras_todas_de_duracao_zero_rejeita_antes_das_imagens(
+        tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from dramamuse.templates import ilustrado
+
+    preparo = []
+
+    def narrar(nativo, saida, dry_run):
+        return {
+            "duracao_s": 60.0,
+            "cenas": [{"inicio_s": 0.0, "fim_s": 60.0}],
+            "palavras": [
+                {"palavra": "a", "inicio_s": 0.0, "fim_s": 0.0},
+                {"palavra": "b", "inicio_s": 0.0, "fim_s": 0.0},
+            ],
+        }
+
+    def preparar(*a, **k):
+        preparo.append(a)
+        raise AssertionError("não deve preparar imagens")
+
+    piloto = SimpleNamespace(
+        MIN_DURACAO_S=55.0, MAX_DURACAO_S=75.0, NOME_AUDIO="voz-ficha.mp3",
+        preparar_narracao=narrar, preparar_imagens=preparar)
+    monkeypatch.setitem(ilustrado.PILOTOS, "ficha", piloto)
+    monkeypatch.setattr(ilustrado, "_montar_nativo",
+                        lambda template, roteiro, pasta, dry: {"falas": []})
+
+    with pytest.raises(ValueError, match="duração zero"):
+        ilustrado.renderizar_ilustrado(
+            str(tmp_path), {"titulo": "T"}, template="ficha", dry_run=True)
+
+    assert preparo == []
+    assert not (tmp_path / "ficha" / "props.json").exists()
+    assert not (tmp_path / "legendas.srt").exists()
+
+
 def test_espelho_animado_confere_recortes_em_vez_de_png_por_fala():
     metricas = dict(assets=4, imagens_geradas=2, imagens_reusadas=1,
                     imagens_reutilizadas=1, renderizado=True)

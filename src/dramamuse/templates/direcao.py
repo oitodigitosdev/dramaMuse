@@ -29,6 +29,17 @@ def _partes(template, cenas):
     return ["abertura", "sinal", *(["lenda"] * (len(falas)-4)), "ordem", "fecho"], falas
 
 
+def _limitar_literal(texto: str, limite: int = 65) -> str:
+    """Corta no espaço anterior ao limite para preservar palavras inteiras."""
+    texto = texto.strip()
+    if len(texto) <= limite:
+        return texto
+    corte = texto.rfind(" ", 0, limite + 1)
+    if corte <= 0:
+        raise ValueError(f"trecho literal excede {limite} caracteres sem corte de palavra")
+    return texto[:corte].rstrip()
+
+
 def _previa(template, roteiro, falas):
     if template == "ficha":
         nome = roteiro.get("criatura")
@@ -38,7 +49,8 @@ def _previa(template, roteiro, falas):
                              "origem": roteiro.get("local") or "Folklore", "ameaca": 4,
                              "linhas": [f.split(".")[0][:48] for f in falas[1:3]],
                              "sujeito_imagem": roteiro["titulo"]},
-                "regra": falas[-2].split(".")[0], "pergunta": falas[-1].split(".")[-1].strip(),
+                "regra": _limitar_literal(falas[-2].split(".")[0]),
+                "pergunta": _limitar_literal(falas[-1].split(".")[-1].strip()),
                 "fundo_sujeito": falas[0]}
     alerta = re.search(r"\b[A-Z]{2,}(?: [A-Z]+)+", falas[0])
     return {"pais": roteiro.get("pais") or falas[0].split(",")[0].removeprefix("In "),
@@ -98,14 +110,20 @@ def montar(template: str, roteiro: dict, pasta_cache: Path, dry_run: bool) -> di
                   "Only output JSON. Never rewrite narration. " + esquema},
                  {"role": "user", "content": json.dumps(dados, ensure_ascii=False)}]
     for tentativa in range(2):
+        resposta = None
         try:
-            arte = (_previa(template, roteiro, falas) if dry_run
-                    else _extrair_json(llm.completar(mensagens)))
+            if dry_run:
+                arte = _previa(template, roteiro, falas)
+            else:
+                resposta = llm.completar(mensagens)
+                arte = _extrair_json(resposta)
             plano = _compor(template, roteiro, arte, tipos, falas)
             piloto.validar_roteiro(plano)
         except (KeyError, TypeError, ValueError, IndexError) as erro:
             if dry_run or tentativa:
                 raise ValueError(f"direção de {template} inválida: {erro}") from erro
+            if resposta is not None:
+                mensagens.append({"role": "assistant", "content": resposta})
             mensagens.append({"role": "user", "content": f"Correct the full JSON. Error: {erro}"})
         else:
             artifacts.atomic_json(destino, {"chave": chave, "arte": arte})

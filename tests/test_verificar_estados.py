@@ -3,7 +3,7 @@ import json
 from dataclasses import asdict
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from dramamuse import audiovisual, subs, verificar
 from dramamuse.contrato import Checagem, EN_FOLCLORE
@@ -626,3 +626,58 @@ def test_fim_legenda_ultima_cena_whisper_com_fracao_null_reprova(episodio):
     assert check["ok"] is False and check["estado"] == "FAIL"
     assert rel["ok"] is False
 
+
+def _quadro_atlas(fundo=(255, 159, 67), *, faixa_clara=False, texto=False):
+    imagem = Image.new("RGB", (1080, 1920), fundo)
+    desenho = ImageDraw.Draw(imagem)
+    if faixa_clara:
+        # Bela faixa creme uniforme na altura da legenda, sem contorno escuro.
+        desenho.rectangle((0, 1380, 1080, 1540), fill=(255, 248, 232))
+    if texto:
+        # "Palavra" creme com contorno escuro #14060a em 76% da altura.
+        for x in (320, 400, 480, 560, 640):
+            desenho.rectangle((x - 11, 1399 - 11, x + 28 + 11, 1519 + 11),
+                              fill=(20, 6, 10))
+            desenho.rectangle((x, 1399, x + 28, 1519), fill=(255, 248, 232))
+    return imagem
+
+
+def test_atlas_sem_texto_ceu_laranja_nao_aprova():
+    ceu = _quadro_atlas((255, 159, 67))
+    sol = _quadro_atlas((255, 208, 138))
+    assert verificar._checar_legenda_visivel_t4(ceu) is False
+    assert verificar._checar_legenda_visivel_t4(sol) is False
+
+
+def test_atlas_faixa_clara_uniforme_nao_aprova():
+    assert verificar._checar_legenda_visivel_t4(_quadro_atlas(faixa_clara=True)) is False
+    assert verificar._checar_legenda_visivel_t4(
+        Image.new("RGB", (1080, 1920), (255, 248, 232))) is False
+
+
+def test_atlas_texto_creme_com_contorno_escuro_aprova():
+    assert verificar._checar_legenda_visivel_t4(_quadro_atlas(texto=True)) is True
+
+
+def test_checar_legendas_t4_reprova_ceu_e_aprova_texto(monkeypatch):
+    eventos = [(0.0, 1.0, "word")]
+    monkeypatch.setattr(verificar, "_quadro", lambda *_: _quadro_atlas())
+    assert verificar._checar_legendas("fixture.mp4", eventos, t4=True).ok is False
+    monkeypatch.setattr(verificar, "_quadro", lambda *_: _quadro_atlas(texto=True))
+    assert verificar._checar_legendas("fixture.mp4", eventos, t4=True).ok is True
+
+
+def test_medir_passa_t4_para_legendas_no_atlas(episodio, monkeypatch):
+    manifesto = json.loads((episodio / "manifesto.json").read_text(encoding="utf-8"))
+    manifesto["renderer"] = "remotion_t4"
+    (episodio / "manifesto.json").write_text(json.dumps(manifesto), encoding="utf-8")
+    vistos = []
+
+    def registrar(mp4, eventos, **kwargs):
+        vistos.append(kwargs)
+        return Checagem("legendas_queimadas", True, "fixture", "fixture")
+
+    monkeypatch.setattr(verificar, "_checar_legendas", registrar)
+    verificar._medir(str(episodio), gerar_prova=False)
+    assert vistos and vistos[0]["t4"] is True
+    assert vistos[0]["t2"] is False

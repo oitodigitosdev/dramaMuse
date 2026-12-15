@@ -1392,3 +1392,68 @@ def test_template_novo_nao_herda_liberacoes_do_dossie(tmp_path, buffer, monkeypa
     rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
     assert rel["esperando"] and rel["liberacoes_seguidas"] == 0
     assert not buffer.posts and not buffer.uploads
+
+
+def test_autorizacao_integrada_dos_cinco_renderers_intercalados(
+        tmp_path, buffer, monkeypatch):
+    """Tres liberacoes manuais por template, quarto automatico e recusa isolada.
+
+    Os cinco renderers dividem o mesmo `out` e se intercalam em cada rodada:
+    cada episodio espera antes da liberacao manual, o contador so avanca para o
+    proprio template, o quarto inedito agenda sem espera e a recusa zera apenas
+    o contador do template recusado.
+    """
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    renderers = ["remotion_m4", "remotion_t2", "remotion_t3",
+                 "remotion_t4", "remotion_t5"]
+    out = tmp_path / "out"
+
+    for rodada in range(3):
+        for renderer in renderers:
+            pasta = episodio_avulso(
+                out, f"avulso-{renderer}-r{rodada}", renderer=renderer)
+            posts_antes = len(buffer.posts)
+            rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"],
+                                       out=str(out))
+            assert rel["ok"] is False and rel["esperando"] is True
+            assert rel["motivo"] == "liberacoes_pendentes"
+            assert rel["liberacoes_seguidas"] == rodada and rel["minimo"] == 3
+            assert Path(pasta, "espera_marcos.json").exists()
+            assert len(buffer.posts) == posts_antes
+
+            liberado = auto_agendar.liberar(pasta, agora=AGORA,
+                                            canais=["youtube"], out=str(out))
+            assert liberado["ok"] is True and liberado["liberado"] is True
+            assert not Path(pasta, "espera_marcos.json").exists()
+            assert len(buffer.posts) == posts_antes + 1
+            dados = auto_agendar.ler_liberacoes(str(out))
+            assert auto_agendar._seguidas_de(dados, renderer) == rodada + 1
+        dados = auto_agendar.ler_liberacoes(str(out))
+        for renderer in renderers:
+            assert auto_agendar._seguidas_de(dados, renderer) == rodada + 1
+
+    for renderer in renderers:
+        quarto = episodio_avulso(
+            out, f"avulso-{renderer}-quarto", renderer=renderer)
+        posts_antes = len(buffer.posts)
+        rel = auto_agendar.agendar(quarto, agora=AGORA, canais=["youtube"],
+                                   out=str(out))
+        assert rel["ok"] is True and not rel.get("esperando")
+        assert rel["agendar"] is not None
+        assert not Path(quarto, "espera_marcos.json").exists()
+        assert len(buffer.posts) == posts_antes + 1
+        journal = json.loads(Path(quarto, "publicacao.json").read_text())
+        assert journal["resumo"] == "agendado"
+
+    esperados = {renderer: 3 for renderer in renderers}
+    for renderer in renderers:
+        pasta = episodio_avulso(
+            out, f"avulso-{renderer}-recusado", renderer=renderer)
+        posts_antes = len(buffer.posts)
+        auto_agendar.recusar(pasta, motivo=f"recusa {renderer}", out=str(out))
+        assert Path(pasta, "recusado_marcos.json").exists()
+        assert len(buffer.posts) == posts_antes
+        esperados[renderer] = 0
+        dados = auto_agendar.ler_liberacoes(str(out))
+        for outro in renderers:
+            assert auto_agendar._seguidas_de(dados, outro) == esperados[outro]

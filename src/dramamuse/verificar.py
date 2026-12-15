@@ -41,6 +41,11 @@ ORIGENS_PUBLICAVEIS = {ORIGEM_PUBLICAVEL, "runware", "cartela"}
 # os dois para episodio antigo e novo medirem igual.
 FAIXA_LEGENDA = (0.64, 0.97)
 MIN_PIXELS_LEGENDA = 400
+# Legenda do Atlas: palavra em creme #fff8e8 com contorno escuro #14060a
+# centrada em 76% da altura (Legenda.tsx, top: "76%", translateY(-50%)).
+ATLAS_LEGENDA_CENTRO = 0.76
+ATLAS_LEGENDA_MEIA_FAIXA = 0.07
+MIN_PIXELS_LEGENDA_ATLAS = 400
 EPISODIO = re.compile(r"s\d{2}e\d{2}")
 ESTILOS_TITULO = ("gancho", "capa", "titulo", "title")
 
@@ -143,6 +148,57 @@ def _checar_legenda_visivel(quadro: Image.Image) -> bool:
     amarelos = ImageChops.multiply(r_alto, ImageChops.multiply(g_alto, b_baixo)).histogram()[255]
     carmins = ImageChops.multiply(r_carmim, ImageChops.multiply(g_baixo, b_baixo)).histogram()[255]
     return amarelos + carmins >= MIN_PIXELS_LEGENDA
+
+
+def _checar_legenda_visivel_t4(quadro: Image.Image) -> bool:
+    """Legenda do Atlas: texto claro com borda escura na faixa central (76%).
+
+    O detector amarelo/carmim aprovava o ceu laranja do Atlas (#ff9f43,
+    #ffd08a) e ignorava o creme #fff8e8 com contorno #14060a. Aqui so conta
+    pixel claro (r>190, g>185, b>165) que tenha escuro nos dois lados
+    opostos (esquerda/direita ou cima/baixo) a ate ~1% da altura: o contorno
+    em volta do glifo. Ceu laranja/sol nao passam no limite de azul; faixa
+    clara uniforme nao tem escuro nos dois lados e tambem nao passa.
+    """
+    w, h = quadro.size
+    y0 = max(0, int(h * (ATLAS_LEGENDA_CENTRO - ATLAS_LEGENDA_MEIA_FAIXA)))
+    y1 = min(h, int(h * (ATLAS_LEGENDA_CENTRO + ATLAS_LEGENDA_MEIA_FAIXA)))
+    faixa = quadro.crop((0, y0, w, y1))
+    r, g, b = faixa.split()
+    claro = ImageChops.multiply(
+        r.point(lambda v: 255 if v > 190 else 0),
+        ImageChops.multiply(
+            g.point(lambda v: 255 if v > 185 else 0),
+            b.point(lambda v: 255 if v > 165 else 0)))
+    escuro = ImageChops.multiply(
+        r.point(lambda v: 255 if v < 70 else 0),
+        ImageChops.multiply(
+            g.point(lambda v: 255 if v < 55 else 0),
+            b.point(lambda v: 255 if v < 65 else 0)))
+    raio = max(1, round(h * 0.01))
+    if raio * 2 >= min(w, faixa.height):
+        return False
+    # Escuro a ate `raio` px em cada direcao; as bordas que o offset enrola
+    # ficam zeradas para nao inventar contorno.
+    validade_h = Image.new("L", (w, faixa.height), 255)
+    dh = ImageDraw.Draw(validade_h)
+    dh.rectangle((0, 0, raio - 1, faixa.height - 1), fill=0)
+    dh.rectangle((w - raio, 0, w - 1, faixa.height - 1), fill=0)
+    validade_v = Image.new("L", (w, faixa.height), 255)
+    dv = ImageDraw.Draw(validade_v)
+    dv.rectangle((0, 0, w - 1, raio - 1), fill=0)
+    dv.rectangle((0, faixa.height - raio, w - 1, faixa.height - 1), fill=0)
+    esquerda = ImageChops.multiply(ImageChops.offset(escuro, raio, 0), validade_h)
+    direita = ImageChops.multiply(ImageChops.offset(escuro, -raio, 0), validade_h)
+    cima = ImageChops.multiply(ImageChops.offset(escuro, 0, raio), validade_v)
+    baixo = ImageChops.multiply(ImageChops.offset(escuro, 0, -raio), validade_v)
+    cercado = ImageChops.lighter(
+        ImageChops.multiply(esquerda, direita),
+        ImageChops.multiply(cima, baixo),
+    )
+    pixels = ImageChops.multiply(claro, cercado).histogram()[255]
+    minimo = max(1, round(MIN_PIXELS_LEGENDA_ATLAS * w * h / (1080 * 1920)))
+    return pixels >= minimo
 
 
 def _checar_legenda_visivel_t2(quadro: Image.Image) -> bool:
@@ -249,6 +305,7 @@ def _eventos_com_fala(
 
 def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
                      remotion: bool = False, t2: bool = False,
+                     t4: bool = False,
                      fim_fala: float | None = None) -> Checagem:
     if not eventos:
         return Checagem("legendas_queimadas", False, "sem eventos de legenda",
@@ -263,7 +320,12 @@ def _checar_legendas(mp4: str, eventos: list[tuple[float, float, str]], *,
                         "pelo menos um evento de legenda na fala",
                         estado="NOT_MEASURED")
     amostra = [eventos[i] for i in _indices_da_amostra(len(eventos))]
-    detectar = _checar_legenda_visivel_t2 if t2 else _checar_legenda_visivel
+    if t4:
+        detectar = _checar_legenda_visivel_t4
+    elif t2:
+        detectar = _checar_legenda_visivel_t2
+    else:
+        detectar = _checar_legenda_visivel
     try:
         vistos = sum(1 for ini, fim, _ in amostra if detectar(_quadro(mp4, (ini + fim) / 2)))
     except (subprocess.CalledProcessError, UnidentifiedImageError):
@@ -1367,7 +1429,8 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
         fim_fala = dur - cartela if 0 < cartela < dur else None
         legendas = ([] if kit and not eventos
                     else [_checar_legendas(mp4, eventos, remotion=remotion or kit,
-                                           t2=renderer in ("remotion_t2", "remotion_t5"), fim_fala=fim_fala)])
+                                           t2=renderer in ("remotion_t2", "remotion_t5"),
+                                           t4=renderer == "remotion_t4", fim_fala=fim_fala)])
         checagens += [
             Checagem("resolucao", (v.get("width"), v.get("height")) == (contrato.largura, contrato.altura),
                      f"{v.get('width')}x{v.get('height')}", f"{contrato.largura}x{contrato.altura}"),

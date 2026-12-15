@@ -841,6 +841,88 @@ def test_duelo_refaz_direcao_incompleta_antes_de_gerar_imagens(monkeypatch):
     assert "2 distinct monster cutouts" in respostas[1][-1]["content"]
 
 
+def _roteiro_roleta() -> dict:
+    return {
+        "titulo": "Who Is It Tonight",
+        "cenas": [
+            {"fala": "Who is it tonight?"},
+            {"fala": "I heard it outside my window."},
+            {"fala": "I never opened the door."},
+        ],
+    }
+
+
+def _minimo_roleta_valido() -> dict:
+    roteiro = _roteiro_roleta()
+    minimo = animado.montar_minimo(roteiro, dry_run=True)
+    for chave in ("perfil", "formato"):
+        minimo.pop(chave)
+    return minimo
+
+
+def _minimo_roleta_com_dois_monstros() -> dict:
+    invalido = _minimo_roleta_valido()
+    monstro = next(a for a in invalido["assets"] if a["papel"] == "monstro")
+    outro = json.loads(json.dumps(monstro))
+    outro["id"] = "monstro2"
+    invalido["assets"].append(outro)
+    return invalido
+
+
+def test_roleta_invalida_com_dois_monstros_ganha_retry_e_segunda_valida(monkeypatch):
+    respostas = [
+        json.dumps(_minimo_roleta_com_dois_monstros()),
+        json.dumps(_minimo_roleta_valido()),
+    ]
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return respostas[len(chamadas) - 1]
+
+    monkeypatch.setattr(llm, "completar", completar)
+    minimo = animado.montar_minimo(_roteiro_roleta(), dry_run=False, roleta=True)
+
+    assert len(chamadas) == 2
+    assert "exatamente um asset de monstro" in chamadas[1][-1]["content"]
+    assert minimo["roleta"]["pergunta"] == "Who is it tonight?"
+    assert len(minimo["roleta"]["criaturas"]) >= animado.PILOTO.ROLETA_MIN_CRIATURAS
+
+
+def test_roleta_com_dois_monstros_nas_duas_tentativas_levanta_permanente(monkeypatch):
+    invalido = json.dumps(_minimo_roleta_com_dois_monstros())
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return invalido
+
+    monkeypatch.setattr(llm, "completar", completar)
+    with pytest.raises(
+        recuperacao.Permanente, match="exatamente um asset de monstro"):
+        animado.montar_minimo(_roteiro_roleta(), dry_run=False, roleta=True)
+    assert len(chamadas) == 2
+
+
+def test_roleta_descarta_cache_incompativel_e_remonta_pelo_llm(tmp_path, monkeypatch):
+    pasta_t2 = tmp_path / "t2"
+    pasta_t2.mkdir()
+    (pasta_t2 / "roteiro_minimo.json").write_text(
+        json.dumps(_minimo_roleta_com_dois_monstros()), encoding="utf-8")
+    chamadas = []
+
+    def completar(mensagens):
+        chamadas.append(mensagens)
+        return json.dumps(_minimo_roleta_valido())
+
+    monkeypatch.setattr(llm, "completar", completar)
+    minimo = animado.montar_minimo(
+        _roteiro_roleta(), dry_run=False, pasta=str(tmp_path), roleta=True)
+
+    assert len(chamadas) == 1
+    assert minimo["roleta"]["pergunta"] == "Who is it tonight?"
+
+
 @pytest.mark.parametrize("aspectos", [[1.07, 0.62], [1.35], [0.4]])
 def test_elenco_cabe_no_plano_geral_e_foco_acompanha_criatura(aspectos):
     figuras = [{"src": f"{i}.png", "id": str(i), "aspecto": aspecto, "papel": "monstro",
