@@ -6,6 +6,7 @@ compilam e que o MP4 final sai com BT.709.
 """
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -117,12 +118,16 @@ def test_filtro_sfx_audio_adelay_volume_e_indices():
     assert entradas == ["-i", render.SFX_WHOOSH, "-i", render.SFX_BOOM]
     assert "adelay=10000|10000" in grafo and "volume=-18dB" in grafo
     assert "adelay=40000|40000" in grafo and "volume=-14dB" in grafo
-    assert "[0:a]" in grafo and "amix=inputs=3" in grafo
-    assert grafo.endswith("[aout]") and proximo == 2
+    # a narracao/base fica em [0:a]; os SFX comecam em [1:a], sem colisao
+    assert "[0:a]aformat=fltp:48000:stereo[base]" in grafo
+    assert "[1:a]aresample=48000" in grafo and "[2:a]aresample=48000" in grafo
+    assert "[0:a]aresample" not in grafo
+    assert "amix=inputs=3" in grafo
+    assert grafo.endswith("[aout]") and proximo == 3
     # indice base deslocado nao muda nada alem dos rotulos das entradas
     entradas2, grafo2, proximo2 = render.filtro_sfx_audio(eventos, 3)
-    assert entradas2 == entradas and proximo2 == 5
-    assert "[3:a]aformat" in grafo2 and "[4:a]" in grafo2
+    assert entradas2 == entradas and proximo2 == 6
+    assert "[3:a]aformat" in grafo2 and "[4:a]aresample" in grafo2 and "[5:a]aresample" in grafo2
 
 
 def test_filtro_sfx_audio_sem_eventos_nao_gera_grafo():
@@ -135,7 +140,8 @@ def test_filtro_sfx_audio_sem_banco_nao_quebra(monkeypatch, tmp_path):
                {"tipo": "impact_boom", "tempo_s": 40.0, "volume_db": -14.0}]
     entradas, grafo, proximo = render.filtro_sfx_audio(eventos, 0)
     assert entradas == ["-i", render.SFX_BOOM]
-    assert "adelay=40000" in grafo and proximo == 1
+    assert "[1:a]aresample=48000" in grafo and "[0:a]aformat" in grafo
+    assert "adelay=40000" in grafo and proximo == 2
 
 
 # --- OIT-74: corte na ancora do roteiro ---
@@ -430,6 +436,67 @@ def _capturar_comandos(monkeypatch):
 
 def _valor(cmd, chave):
     return cmd[cmd.index(chave) + 1]
+
+
+def _conferir_indices_sfx_e_capa(final, capa_jpg, n_sfx):
+    entradas = [final[i + 1] for i, arg in enumerate(final) if arg == "-i"]
+    assert len(entradas) == 2 + n_sfx
+    assert entradas[0].endswith(".av.mp4")
+    assert entradas[1 + n_sfx] == capa_jpg
+    idx_capa = 1 + n_sfx
+    grafo = _valor(final, "-filter_complex")
+    labels_audio = re.findall(r"\[(\d+):a\]", grafo)
+    assert sorted(labels_audio, key=int) == [str(i) for i in range(n_sfx + 1)]
+    for i in range(1, n_sfx + 1):
+        assert f"[{i}:a]aresample=48000" in grafo
+    assert "[0:a]aformat=fltp:48000:stereo[base]" in grafo
+    labels_video = re.findall(r"\[(\d+):v\]", grafo)
+    assert labels_video == ["0", str(idx_capa)]
+    assert f"[{idx_capa}:v]scale=" in grafo
+    assert "[0:v]ass=" in grafo
+    assert f"amix=inputs={n_sfx + 1}:duration=first:normalize=0[aout]" in grafo
+
+
+def test_montar_com_sfx_e_capa_nao_colide_indices(monkeypatch, tmp_path):
+    comandos = _capturar_comandos(monkeypatch)
+    imagens = [str(tmp_path / f"c{i}.png") for i in range(7)]
+    capa_jpg = str(tmp_path / "capa.jpg")
+    with open(capa_jpg, "wb"):
+        pass
+    saida = str(tmp_path / "short.mp4")
+    render.montar(imagens, "voz.mp3", "l.ass", saida, durs=[10.0] * 7,
+                  usar_sfx=True, capa_frame0=capa_jpg)
+    n_sfx = len(render.calcular_eventos_sfx([10.0] * 7))
+    assert n_sfx >= 2
+    _conferir_indices_sfx_e_capa(comandos[-1], capa_jpg, n_sfx)
+
+
+def test_montar_tomadas_com_sfx_e_capa_nao_colide_indices(monkeypatch, tmp_path):
+    comandos = _capturar_comandos(monkeypatch)
+    monkeypatch.setattr(render, "_loudnorm_medido", lambda caminho: "loudnorm=I=-14")
+    capa_jpg = str(tmp_path / "capa.jpg")
+    with open(capa_jpg, "wb"):
+        pass
+    tomadas = [{"imagem": f"imagem-{i:02d}.png", "duracao_s": 2.5,
+                "movimento": "zoom_in", "cena": 1 + i // 2} for i in range(10)]
+    saida = str(tmp_path / "short.mp4")
+    render.montar_tomadas(str(tmp_path), tomadas, "voz.mp3", "l.ass", saida,
+                          usar_sfx=True, capa_frame0=capa_jpg)
+    eventos = render.calcular_eventos_sfx(
+        render._duracoes_por_cena(tomadas), tomadas=tomadas)
+    n_sfx = len(eventos)
+    assert n_sfx >= 2
+    _conferir_indices_sfx_e_capa(comandos[-1], capa_jpg, n_sfx)
+
+
+def test_escapar_caminho_ass_para_filtro_ffmpeg():
+    caminho = r"/pasta/a,b[1];c'd:e\f.ass"
+    esperado = r"/pasta/a\,b\[1\]\;c\'d\:e\\f.ass"
+    assert render._escapar_caminho_filtro(caminho) == esperado
+    assert render._escapar_caminho_filtro("/pasta/simples.ass") == "/pasta/simples.ass"
+    filtro = render._filtro_final(2, caminho)
+    assert "[0:v]ass=" + esperado + "[leg];" in filtro
+    assert "[2:v]scale=" in filtro
 
 
 def test_montar_usa_presets_e_funde_capa_na_passada_final(monkeypatch, tmp_path):

@@ -102,13 +102,22 @@ def _workers_render() -> int:
     return valor if valor >= 1 else MAX_WORKERS_RENDER
 
 
+_CARACTERES_ESPECIAIS_FILTRO = set("\\:'[],;")
+
+
+def _escapar_caminho_filtro(caminho: str) -> str:
+    """Escapa um caminho para ser usado como argumento de filtro do ffmpeg."""
+    return "".join(f"\\{c}" if c in _CARACTERES_ESPECIAIS_FILTRO else c
+                   for c in caminho)
+
+
 def _filtro_final(idx_capa: int, ass_path: str) -> str:
     """Grafo de video da passada final com a capa POR CIMA do ass no frame 0."""
     from . import capa as capa_mod
 
     largura, altura = capa_mod.LARGURA, capa_mod.ALTURA
     return (
-        f"[0:v]ass={ass_path}[leg];"
+        f"[0:v]ass={_escapar_caminho_filtro(ass_path)}[leg];"
         f"[{idx_capa}:v]scale={largura}:{altura}:force_original_aspect_ratio=decrease,"
         f"pad={largura}:{altura}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
         "format=yuv420p[c];"
@@ -215,7 +224,8 @@ def filtro_sfx_audio(eventos_sfx: list[dict],
     """
     entradas: list[str] = []
     partes: list[str] = []
-    idx = idx_base
+    # idx_base e a entrada base (ex.: 0 = av.mp4); os SFX entram depois dela.
+    idx = idx_base + 1
     rotulos: list[str] = []
     for numero, evento in enumerate(eventos_sfx):
         tipo = str(evento.get("tipo") or "")
@@ -231,7 +241,7 @@ def filtro_sfx_audio(eventos_sfx: list[dict],
         rotulos.append(rotulo)
         idx += 1
     if not partes:
-        return [], "", idx
+        return [], "", idx_base
     partes.append(f"[{idx_base}:a]aformat=fltp:48000:stereo[base]")
     mistura = "".join(f"[{r}]" for r in rotulos)
     partes.append(f"[base]{mistura}amix=inputs={len(rotulos) + 1}:duration=first:"
@@ -315,7 +325,7 @@ def montar(imagens: list[str], audio: str, ass: str, saida: str,
                             f"{video_grafo};[0:a]{loudnorm}[a]"]
             comando += ["-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-vf", f"ass={os.path.abspath(ass)}"]
+            comando += ["-vf", f"ass={_escapar_caminho_filtro(os.path.abspath(ass))}"]
             if grafo:
                 comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
             else:
@@ -693,7 +703,7 @@ def montar_tomadas(pasta: str, tomadas: list[dict], audio: str, ass: str, saida:
                             f"{video_grafo};[0:a]{loudnorm}[a]"]
             comando += ["-map", "[v]", "-map", "[a]"]
         else:
-            comando += ["-vf", f"ass={os.path.abspath(ass)}"]
+            comando += ["-vf", f"ass={_escapar_caminho_filtro(os.path.abspath(ass))}"]
             if grafo:
                 comando += ["-filter_complex", grafo, "-map", "0:v", "-map", "[a]"]
             else:

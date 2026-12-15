@@ -95,6 +95,44 @@ def test_render_com_capa_cai_no_queimar_se_queimar_foi_monkeypatched(monkeypatch
     assert len(chamadas) == 1 and chamadas[0][0] == str(saida)
 
 
+def test_render_com_capa_cai_no_queimar_com_wraps(monkeypatch, tmp_path):
+    import functools
+    from dramamuse import capa, pipeline
+
+    chamadas = []
+    original = capa.queimar_no_frame0
+
+    @functools.wraps(original)
+    def queimar_envelopado(vin, cjpg, vout):
+        chamadas.append((vin, cjpg, vout))
+        with open(vout, "wb") as f:
+            f.write(b"x")
+        return vout
+
+    # functools.wraps preserva __module__ e __name__; so a identidade difere
+    assert queimar_envelopado.__module__ == original.__module__
+    assert queimar_envelopado.__name__ == original.__name__
+    monkeypatch.setattr(capa, "queimar_no_frame0", queimar_envelopado)
+    monkeypatch.setattr(pipeline, "_capa_do_frame0",
+                        lambda pasta, roteiro, prep=None: str(tmp_path / "capa.jpg"))
+    assert pipeline._capa_queimar_original() is False
+    saida = tmp_path / "short.mp4"
+    saida.write_bytes(b"x")
+    recebidos = []
+
+    def montar_novo(imagens, audio, ass, saida, durs, bgm=None, capa_frame0=None):
+        recebidos.append(capa_frame0)
+        return saida
+
+    mp = pipeline._render_com_capa_frame0(
+        montar_novo, ("i", "a", "l", str(saida)), {"durs": [1.0]},
+        pasta=str(tmp_path), roteiro={"titulo": "t"}, prep=None,
+        capa_jpg=str(tmp_path / "capa.jpg"))
+    assert mp == str(saida)
+    assert recebidos == [None]
+    assert len(chamadas) == 1 and chamadas[0][0] == str(saida)
+
+
 def test_reaproveitar_roteiro_legado(tmp_path):
     from dramamuse.pipeline import _normalizar_roteiro
     fala = " ".join(["palavra"] * 18)

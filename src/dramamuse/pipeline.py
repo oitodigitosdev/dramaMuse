@@ -48,6 +48,7 @@ import tempfile
 import time
 
 from . import abertura
+from . import capa
 from . import custo
 from . import elenco
 from . import imagens as imagens_mod
@@ -459,6 +460,7 @@ def _queimar_capa_no_frame0(pasta: str, roteiro: dict, mp4: str, prep=None) -> s
 
 
 _QUEIMAR_CAPA_ORIGINAL = _queimar_capa_no_frame0
+_QUEIMAR_NO_FRAME0_ORIGINAL = capa.queimar_no_frame0
 
 
 def _aceita_capa_frame0(funcao) -> bool:
@@ -471,11 +473,7 @@ def _aceita_capa_frame0(funcao) -> bool:
 
 def _capa_queimar_original() -> bool:
     """False quando algum teste substituiu capa.queimar_no_frame0."""
-    from . import capa
-
-    funcao = getattr(capa, "queimar_no_frame0", None)
-    return (getattr(funcao, "__module__", "") == "dramamuse.capa"
-            and getattr(funcao, "__name__", "") == "queimar_no_frame0")
+    return getattr(capa, "queimar_no_frame0", None) is _QUEIMAR_NO_FRAME0_ORIGINAL
 
 
 def _render_com_capa_frame0(funcao, args, kwargs, *, pasta: str, roteiro: dict,
