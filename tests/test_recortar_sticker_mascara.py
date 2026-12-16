@@ -348,19 +348,18 @@ def test_mascara_preserva_vestido_real_claro_entre_contornos(tmp_path):
     )
     with Image.open(destino) as out:
         rgba = out.convert("RGBA")
-    largura, altura = rgba.size
-    opacos = [
-        rgba.getpixel((x, y))
-        for y in range(altura)
-        for x in range(largura)
-        if rgba.getpixel((x, y))[3] >= 128
-    ]
-    assert sum(1 for p in opacos if p[:3] == vestido_quase_branco[:3]) >= 500, (
-        "vestido real 253,253,241 nao pode ser confundido com o fundo 253"
-    )
-    assert sum(1 for p in opacos if p[:3] == vestido_claro[:3]) >= 500, (
-        "vestido real 252,255,241 deveria continuar opaco"
-    )
+    # O recorte comeca em (bbox - 8): bbox da mascara limpa e (43,18,137,180),
+    # entao o recorte e (35,10,145,180).
+    ox, oy = 35, 10
+    assert rgba.size == (145 - ox, 180 - oy)
+    # Regiao que era transparente no alfa original: x70..110, y60..179.
+    for y in range(60, 180):
+        esperado = vestido_claro[:3] if y < 90 else vestido_quase_branco[:3]
+        for x in range(70, 111):
+            p = rgba.getpixel((x - ox, y - oy))
+            assert p[3] >= 128 and p[:3] == esperado, (
+                f"vestido restaurado em ({x},{y}) deveria ser {esperado}, veio {p}"
+            )
 
 
 def test_mascara_micro_vao_de_fundo_adjacente_a_restaurado_fica_aberto(tmp_path):
@@ -402,17 +401,35 @@ def test_mascara_micro_vao_de_fundo_adjacente_a_restaurado_fica_aberto(tmp_path)
     )
     with Image.open(destino) as out:
         rgba = out.convert("RGBA")
-    largura, altura = rgba.size
-    opacos = [
-        rgba.getpixel((x, y))
-        for y in range(altura)
-        for x in range(largura)
-        if rgba.getpixel((x, y))[3] >= 128
-    ]
-    assert sum(1 for p in opacos if p[:3] == fundo[:3]) == 0, (
-        "micro-vao de 1-2 px com cor do fundo nao pode ser fechado"
-    )
-    assert sum(1 for p in opacos if p[:3] == vestido[:3]) >= 800
+    # O recorte comeca em (bbox - 8): bbox da mascara limpa e (43,18,137,180),
+    # entao o recorte e (35,10,145,180).
+    ox, oy = 35, 10
+    assert rgba.size == (145 - ox, 180 - oy)
+    # Regiao que era transparente no alfa original: x70..110, y25..59, com a
+    # fresta de fundo em x90..91. O tecido restaurado dos dois lados tem que
+    # ficar opaco, e a fresta tem que continuar transparente mesmo encostada.
+    for y in range(25, 60):
+        for x in range(70, 111):
+            p = rgba.getpixel((x - ox, y - oy))
+            if x in (90, 91):
+                assert p[3] < 128, (
+                    f"micro-vao de fundo em ({x},{y}) nao pode ser fechado, veio {p}"
+                )
+            elif x in (89, 92):
+                # A erosao e o desfoque da limpeza suavizam a borda da fresta.
+                continue
+            else:
+                assert p[3] >= 128 and p[:3] == vestido[:3], (
+                    f"tecido restaurado em ({x},{y}) deveria ser {vestido}, veio {p}"
+                )
+    # Tecido restaurado imediatamente vizinho a fresta nos dois lados,
+    # dentro da area que era transparente no alfa original.
+    for x in (88, 93):
+        for y in range(25, 60):
+            p = rgba.getpixel((x - ox, y - oy))
+            assert p[3] >= 128 and p[:3] == vestido[:3], (
+                f"tecido restaurado vizinho a fresta em ({x},{y}) veio {p}"
+            )
 
 
 def test_mascara_so_com_fundo_externo_levanta_value_error(tmp_path):
