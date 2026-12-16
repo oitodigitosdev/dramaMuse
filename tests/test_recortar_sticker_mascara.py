@@ -9,6 +9,13 @@ def _claro(rgba):
     return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
 
 
+def _salvar_alfa_rgba(caminho, alfa_l):
+    """Grava a mascara como PNG RGBA com o alfa no canal A (formato BiRefNet)."""
+    rgba = Image.new("RGBA", alfa_l.size, (0, 0, 0, 0))
+    rgba.putalpha(alfa_l)
+    rgba.save(caminho)
+
+
 def test_mascara_remove_saia_de_fundo_branco_conectada_a_borda(tmp_path):
     w, h = 100, 100
     fundo = (250, 249, 247, 255)
@@ -45,7 +52,7 @@ def test_mascara_remove_saia_de_fundo_branco_conectada_a_borda(tmp_path):
         for x in range(30, 70):
             ap[x, y] = 255
     caminho_alfa = tmp_path / "alfa.png"
-    alfa.save(caminho_alfa)
+    _salvar_alfa_rgba(caminho_alfa, alfa)
 
     destino = tmp_path / "sticker.png"
     largura, altura = remotion_m4.recortar_sticker(
@@ -70,13 +77,135 @@ def test_mascara_remove_saia_de_fundo_branco_conectada_a_borda(tmp_path):
     assert len(brancos_opacos) < 600
 
 
+def test_mascara_preserva_roupa_offwhite_e_cinza_sem_contorno(tmp_path):
+    w, h = 100, 100
+    fundo = (250, 249, 247, 255)
+    offwhite = (235, 232, 224, 255)
+    cinza = (220, 220, 220, 255)
+    img = Image.new("RGBA", (w, h), fundo)
+    pix = img.load()
+    alfa = Image.new("L", (w, h), 0)
+    ap = alfa.load()
+    # roupas encostadas no fundo, sem contorno escuro fechado
+    for y in range(20, 80):
+        for x in range(10, 42):
+            pix[x, y] = offwhite
+            ap[x, y] = 255
+    for y in range(20, 80):
+        for x in range(58, 90):
+            pix[x, y] = cinza
+            ap[x, y] = 255
+    origem = tmp_path / "bruto.png"
+    img.save(origem)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+
+    destino = tmp_path / "sticker.png"
+    largura, altura = remotion_m4.recortar_sticker(
+        origem, destino, borda_px=0, mascara=caminho_alfa,
+    )
+    with Image.open(destino) as out:
+        rgba = out.convert("RGBA")
+    assert rgba.size == (largura, altura)
+    opacos = [
+        rgba.getpixel((x, y))
+        for y in range(altura)
+        for x in range(largura)
+        if rgba.getpixel((x, y))[3] >= 128
+    ]
+    assert sum(1 for p in opacos if p[:3] == offwhite[:3]) >= 500, (
+        "roupa off-white 235,232,224 deveria ser preservada"
+    )
+    assert sum(1 for p in opacos if p[:3] == cinza[:3]) >= 500, (
+        "roupa cinza 220 deveria ser preservada"
+    )
+
+
+def test_mascara_preserva_vestido_branco_na_borda_inferior_entre_tracos(tmp_path):
+    w, h = 120, 120
+    fundo = (253, 253, 253, 255)
+    escuro = (35, 35, 35, 255)
+    vestido = (252, 252, 251, 255)
+    img = Image.new("RGBA", (w, h), fundo)
+    pix = img.load()
+    alfa = Image.new("L", (w, h), 0)
+    ap = alfa.load()
+    for y in range(10, 30):
+        for x in range(35, 86):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+    for y in range(30, h):
+        for x in range(35, 45):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+        for x in range(45, 76):
+            pix[x, y] = vestido
+            ap[x, y] = 255
+        for x in range(76, 86):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+    origem = tmp_path / "bruto.png"
+    img.save(origem)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+
+    destino = tmp_path / "sticker.png"
+    remotion_m4.recortar_sticker(
+        origem, destino, borda_px=0, mascara=caminho_alfa,
+    )
+    with Image.open(destino) as out:
+        rgba = out.convert("RGBA")
+    largura, altura = rgba.size
+    opacos = [
+        rgba.getpixel((x, y))
+        for y in range(altura)
+        for x in range(largura)
+        if rgba.getpixel((x, y))[3] >= 128
+    ]
+    assert sum(1 for p in opacos if p[:3] == vestido[:3]) >= 800, (
+        "vestido branco cortado pela borda entre tracos escuros deveria ficar opaco"
+    )
+
+
 def test_mascara_so_com_fundo_externo_levanta_value_error(tmp_path):
     origem = tmp_path / "bruto.png"
     Image.new("RGBA", (40, 40), (250, 250, 250, 255)).save(origem)
     alfa = tmp_path / "alfa.png"
-    Image.new("L", (40, 40), 255).save(alfa)
+    _salvar_alfa_rgba(alfa, Image.new("L", (40, 40), 255))
     destino = tmp_path / "sticker.png"
 
     with pytest.raises(ValueError, match="mascara de alfa vazia"):
         remotion_m4.recortar_sticker(origem, destino, borda_px=0, mascara=alfa)
+    assert not destino.exists()
+
+
+def test_mascara_que_some_na_limpeza_nao_grava_png_transparente(tmp_path):
+    origem = tmp_path / "bruto.png"
+    img = Image.new("RGBA", (40, 40), (253, 253, 253, 255))
+    for y in range(19, 21):
+        for x in range(19, 21):
+            img.putpixel((x, y), (35, 35, 35, 255))
+    img.save(origem)
+    alfa = Image.new("L", (40, 40), 0)
+    for y in range(19, 21):
+        for x in range(19, 21):
+            alfa.putpixel((x, y), 255)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+    destino = tmp_path / "sticker.png"
+
+    with pytest.raises(ValueError, match="mascara de alfa vazia"):
+        remotion_m4.recortar_sticker(
+            origem, destino, borda_px=0, mascara=caminho_alfa,
+        )
+    assert not destino.exists()
+
+
+def test_fallback_sem_sujeito_nao_grava_png_transparente(tmp_path):
+    origem = tmp_path / "bruto.png"
+    Image.new("RGBA", (40, 40), (250, 250, 250, 255)).save(origem)
+    destino = tmp_path / "sticker.png"
+
+    with pytest.raises(ValueError, match="mascara de alfa vazia"):
+        remotion_m4.recortar_sticker(origem, destino, borda_px=0)
     assert not destino.exists()

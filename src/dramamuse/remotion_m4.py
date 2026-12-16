@@ -1131,41 +1131,84 @@ def _mascara_do_alfa(origem: str | Path, tamanho: tuple[int, int]) -> Image.Imag
     return alfa.point(lambda v: 0 if v < 128 else v)
 
 
+def _inundar_fundo_das_bordas(
+    img: Image.Image,
+    claro: "collections.abc.Callable[[int, int], bool]",
+    *,
+    pular_inferior: set[int] | None = None,
+) -> bytearray:
+    """Marca (bytearray w*h) o claro conectado as bordas da imagem.
+
+    `pular_inferior` permite ignorar colunas da borda de baixo: usado para
+    preservar roupa clara cortada pela borda entre tracos escuros.
+    """
+    w, h = img.size
+    bg = bytearray(w * h)
+    q: collections.deque[tuple[int, int]] = collections.deque()
+
+    def _semear(x: int, y: int) -> None:
+        idx = y * w + x
+        if not bg[idx] and claro(x, y):
+            bg[idx] = 1
+            q.append((x, y))
+
+    for x in range(w):
+        _semear(x, 0)
+        if pular_inferior is None or x not in pular_inferior:
+            _semear(x, h - 1)
+    for y in range(h):
+        _semear(0, y)
+        _semear(w - 1, y)
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not bg[idx] and claro(nx, ny):
+                    bg[idx] = 1
+                    q.append((nx, ny))
+    return bg
+
+
 def _limitar_mascara_fundo_externo(img: Image.Image, mascara: Image.Image) -> Image.Image:
-    """Tira da mascara so o fundo quase branco conectado a borda externa.
+    """Tira da mascara so o fundo quase puro conectado a borda externa.
 
     O BiRefNet as vezes inventa uma saia/aba de fundo branco abaixo do sujeito.
     O flood-fill aqui parte da borda do original e so alcanca pixeis quase
-    brancos; nessa regiao o alfa vira 0. Brancos internos, cores claras e roupa
-    separados da borda por qualquer pixel nao quase branco ficam intactos.
+    puros (perto de branco e sem matiz), bem mais restrito que o limiar do
+    fundo branco: roupas off-white/cinza e detalhes da gravura ficam intactos.
+    Roupa clara cortada pela borda inferior entre tracos escuros (sujeito
+    cortado) tambem nao recebe semente naquela borda e e preservada.
     """
     w, h = img.size
     pix = img.load()
 
     def _claro(x: int, y: int) -> bool:
         r, g, b, _ = pix[x, y]
-        return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
+        return min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 8
 
-    bg = bytearray(w * h)
-    q: collections.deque[tuple[int, int]] = collections.deque()
-    for x in range(w):
-        for y in (0, h - 1):
-            if _claro(x, y) and not bg[y * w + x]:
-                bg[y * w + x] = 1
-                q.append((x, y))
-    for y in range(h):
-        for x in (0, w - 1):
-            if _claro(x, y) and not bg[y * w + x]:
-                bg[y * w + x] = 1
-                q.append((x, y))
-    while q:
-        cx, cy = q.popleft()
-        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-            if 0 <= nx < w and 0 <= ny < h:
-                idx = ny * w + nx
-                if not bg[idx] and _claro(nx, ny):
-                    bg[idx] = 1
-                    q.append((nx, ny))
+    def _escuro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return (r + g + b) < 160 * 3
+
+    pular_inferior: set[int] = set()
+    if h > 1:
+        x = 0
+        while x < w:
+            if _escuro(x, h - 1):
+                x += 1
+                continue
+            inicio = x
+            while x < w and not _escuro(x, h - 1):
+                x += 1
+            # Corrida clara na borda inferior cercada por tracos escuros
+            # dos dois lados: e roupa/sujeito cortado, nao fundo externo.
+            if inicio > 0 and x < w:
+                for xx in range(inicio, x):
+                    if _claro(xx, h - 1):
+                        pular_inferior.add(xx)
+
+    bg = _inundar_fundo_das_bordas(img, _claro, pular_inferior=pular_inferior)
 
     dados = bytearray(mascara.tobytes())
     for idx, externo in enumerate(bg):
@@ -1183,30 +1226,7 @@ def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
         r, g, b, _ = pix[x, y]
         return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
 
-    bg = bytearray(w * h)
-    q: collections.deque[tuple[int, int]] = collections.deque()
-    for x in range(w):
-        if _claro(x, 0):
-            bg[x] = 1
-            q.append((x, 0))
-        if _claro(x, h - 1):
-            bg[(h - 1) * w + x] = 1
-            q.append((x, h - 1))
-    for y in range(h):
-        if _claro(0, y) and not bg[y * w]:
-            bg[y * w] = 1
-            q.append((0, y))
-        if _claro(w - 1, y) and not bg[y * w + (w - 1)]:
-            bg[y * w + (w - 1)] = 1
-            q.append((w - 1, y))
-    while q:
-        cx, cy = q.popleft()
-        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-            if 0 <= nx < w and 0 <= ny < h:
-                idx = ny * w + nx
-                if not bg[idx] and _claro(nx, ny):
-                    bg[idx] = 1
-                    q.append((nx, ny))
+    bg = _inundar_fundo_das_bordas(img, _claro)
 
     # Remove ilhas pequenas de poeira/respingo de tinta longe do sujeito principal
     # para nao virarem quadradinhos brancos flutuando apos o MaxFilter da borda.
@@ -1266,6 +1286,10 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
     else:
         fg_mask = _mascara_fundo_branco(img)
     fg_mask = _limpar_mascara_alfa(fg_mask)
+    if fg_mask.getbbox() is None:
+        # Nada sobrou depois da limpeza (com ou sem mascara, inclusive no
+        # fallback): nunca gravar PNG transparente.
+        raise ValueError("mascara de alfa vazia apos a limpeza")
     if borda_px < 0:
         raise ValueError("borda_px deve ser não negativa")
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
