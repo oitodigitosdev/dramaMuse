@@ -603,6 +603,29 @@ def test_cli_dry_run_de_avulso_imprime_o_id(tmp_path, capsys):
 
 # --- CLI / dry-run ------------------------------------------------------------
 
+def test_cli_dry_run_indica_dia_ocupado_sem_efeitos(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "out"
+    ocupante = episodio(out, "s01e21-gerado")
+    journal_legado(ocupante, datetime.now(FUSO).isoformat())
+
+    def proibido(*args, **kwargs):
+        raise AssertionError("dry-run nao pode chamar o Buffer")
+
+    monkeypatch.setattr(publicar, "publicar_episodio", proibido)
+    antes = sorted(p.name for p in out.iterdir())
+    journal_antes = Path(ocupante, "publicacao.json").read_text(encoding="utf-8")
+
+    assert auto_agendar.main(["--episodio", "s01e22", "--out", str(out),
+                              "--dry-run"]) == 0
+    saida = capsys.readouterr().out
+    assert (f"NAO_AGENDADO s01e22 {auto_agendar.MOTIVO_DIA_OCUPADO}: "
+            "nada agendado") in saida
+    assert "AGENDARIA" not in saida
+    assert sorted(p.name for p in out.iterdir()) == antes
+    assert Path(ocupante, "publicacao.json").read_text(encoding="utf-8") == \
+        journal_antes
+
+
 def test_cli_dry_run_nao_publica_nem_cria_journal(tmp_path, monkeypatch, capsys):
     out = tmp_path / "out"
     pasta = episodio(out, "s01e21-gerado")
@@ -1226,8 +1249,11 @@ def test_cli_liberar_e_recusar_sem_out_usam_pasta_pai_em_outro_cwd(
     ep_recusar = episodio(dados_real, "s01e23-gerado", renderer="ffmpeg")
 
     real_quando = auto_agendar._quando_agendar
-    monkeypatch.setattr(auto_agendar, "_quando_agendar",
-                        lambda pasta, *, out, agora: real_quando(pasta, out=out, agora=AGORA))
+
+    def quando_agora(pasta, *, out, agora, ocupados=None):
+        return real_quando(pasta, out=out, agora=AGORA, ocupados=ocupados)
+
+    monkeypatch.setattr(auto_agendar, "_quando_agendar", quando_agora)
 
     monkeypatch.setattr(sys, "argv", ["dramamuse", "--liberar", "--episodio", ep_liberar])
     cli.main()
@@ -1355,6 +1381,26 @@ def test_agendar_evita_verified_duplicado_com_recibo_vigente_e_cai_no_fallback(t
     rel2 = auto_agendar.agendar(p2, agora=AGORA, canais=["youtube"], publicar_fn=pub, out=str(out))
     assert rel2["ok"] is True and len(chamadas) == 1
 
+
+
+def test_agendar_le_journals_uma_vez_sob_a_trava(tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    chamadas = []
+    original = auto_agendar.horarios_ocupados
+
+    def contar(*args, **kwargs):
+        chamadas.append((args, kwargs))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(auto_agendar, "horarios_ocupados", contar)
+
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"],
+                               out=str(out))
+
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert len(chamadas) == 1
+    assert chamadas[0][1].get("ignorar") == pasta
 
 
 def test_rotacao_publica_cada_avulso_uma_vez_no_proximo_horario(

@@ -38,7 +38,9 @@ Regras que este modulo garante:
   (`publicacao.json`/`publicacao-tentativa.json`) por link e recusada: gravar
   atraves do link escreveria fora da pasta do episodio;
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
-  sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
+  sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run, e dia civil de
+  Sao Paulo ja ocupado por outro id imprime `NAO_AGENDADO <id> dia_ocupado`,
+  como o `agendar`;
 - **agenda desligada por padrao**: so `DRAMAMUSE_AUTO_AGENDAR=1` (ou
   true/sim/yes/on) agenda; ausente, vazia ou qualquer outro valor so gera e
   verifica. `DRAMAMUSE_AUTO_AGENDAR_SLOTS=HH:MM,...` troca a lista de horarios
@@ -570,10 +572,12 @@ def _ocupados_um_por_dia(ocupados: dict[datetime, list[str]],
     return bloqueados
 
 
-def _quando_agendar(pasta: str, *, out: str, agora: datetime | None) -> str:
+def _quando_agendar(pasta: str, *, out: str, agora: datetime | None,
+                    ocupados: dict[datetime, list[str]] | None = None) -> str:
     """Horario congelado ainda valido e livre, senao o proximo slot livre."""
     agora = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(publicar.FUSO_PADRAO)
-    ocupados = horarios_ocupados(out, ignorar=pasta)
+    if ocupados is None:
+        ocupados = horarios_ocupados(out, ignorar=pasta)
     ident = _id_da_pasta(pasta) or ""
     if publicar.estado_publicacao(pasta) == "preparado":
         congelado = _schedule_congelado(pasta)
@@ -713,7 +717,7 @@ def agendar(pasta: str, *, agora: datetime | None = None,
         if _ocupantes_do_dia(ocupados, ident, momento):
             return {"ok": False, "motivo": MOTIVO_DIA_OCUPADO, "id": ident,
                     "agendar": None, "resultados": []}
-        quando = _quando_agendar(pasta, out=out, agora=momento)
+        quando = _quando_agendar(pasta, out=out, agora=momento, ocupados=ocupados)
         with custo.execucao(Path(pasta)):
             resultados = (publicar_fn or publicar.publicar_episodio)(
                 pasta, servicos=canais, agendar=quando)
@@ -829,7 +833,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise RecusaAgenda("--dry-run exige --episodio ou a pasta do episodio")
             if not avulso:
                 _conferir_congelado(ident)
-            quando = proximo_horario(out=args.out)
+            ocupados = horarios_ocupados(args.out)
+            momento = datetime.now(publicar.FUSO_PADRAO)
+            if _ocupantes_do_dia(ocupados, ident, momento):
+                print(f"NAO_AGENDADO {ident} {MOTIVO_DIA_OCUPADO}: nada agendado")
+                return 0
+            quando = proximo_horario(out=args.out, ocupados=ocupados)
             nota = "" if ligado() else f" ({VARIAVEL}=0: nao agenda)"
             print(f"AGENDARIA {ident} {quando}{nota}")
             return 0
