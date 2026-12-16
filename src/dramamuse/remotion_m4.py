@@ -1228,8 +1228,11 @@ def _restaurar_claro_entre_contornos_verticais(
     dois contornos quase verticais persistentes com apoio do alfa: procura
     pixeis escuros ancorados no alfa (dx <= 2), mede a persistencia vertical
     numa janela e preenche, linha a linha, os claros perdidos entre contornos
-    consecutivos. Fundo puro, vaos entre bracos e a saia branca inventada na
-    Lina ficam de fora pelo criterio de cor; mascara vazia nao e recuperada.
+    consecutivos. Tons proximos ao fundo claro medido nas bordas (inclusive em
+    vaos fechados), vaos entre bracos e a saia branca inventada na Lina ficam
+    de fora pelo criterio de cor; mascara vazia nao e recuperada. O fechamento
+    de micro-vaos so vale para lacunas encostadas em pixel restaurado e que
+    nao sejam cor de fundo.
     """
     if mascara.getbbox() is None:
         return mascara
@@ -1242,20 +1245,48 @@ def _restaurar_claro_entre_contornos_verticais(
         r, g, b, _ = pix[x, y]
         return (r + g + b) < 160 * 3
 
+    # Fundo claro real medido nas bordas: tons proximos a ele nao sao roupa,
+    # mesmo quando um vao fechado os esconde da borda.
+    amostras: list[tuple[int, int, int]] = []
+    for x in range(w):
+        for y in (0, h - 1):
+            r, g, b, _ = pix[x, y]
+            if min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30:
+                amostras.append((r, g, b))
+    for y in range(h):
+        for x in (0, w - 1):
+            r, g, b, _ = pix[x, y]
+            if min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30:
+                amostras.append((r, g, b))
+    cor_fundo: tuple[int, int, int] | None = None
+    if amostras:
+        canais = [
+            sorted(a[canal] for a in amostras)[len(amostras) // 2]
+            for canal in range(3)
+        ]
+        cor_fundo = (canais[0], canais[1], canais[2])
+
+    def _fundo_claro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        if min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 3:
+            return True
+        if cor_fundo is not None:
+            dr = r - cor_fundo[0]
+            dg = g - cor_fundo[1]
+            db = b - cor_fundo[2]
+            if dr * dr + dg * dg + db * db <= 6 * 6:
+                return True
+        return False
+
     def _claro_do_sujeito(x: int, y: int) -> bool:
         r, g, b, _ = pix[x, y]
         if min(r, g, b) < 216 or (max(r, g, b) - min(r, g, b)) > 30:
             return False
         # Fundo quase branco e antialias neutro claro da borda nao sao
         # roupa clara: o vestido off-white tem matiz perceptivel.
-        spread = max(r, g, b) - min(r, g, b)
-        if spread <= 8 and min(r, g, b) >= 180:
+        if (max(r, g, b) - min(r, g, b)) <= 8:
             return False
-        return True
-
-    def _fundo_estrito(x: int, y: int) -> bool:
-        r, g, b, _ = pix[x, y]
-        return min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 3
+        return not _fundo_claro(x, y)
 
     # Traco escuro com apoio do alfa por perto (mesma linha, +-2 px).
     ancorado = bytearray(w * h)
@@ -1300,6 +1331,7 @@ def _restaurar_claro_entre_contornos_verticais(
                 contorno[base + x] = 1
 
     restaurado = bytearray(dados_originais)
+    restaurado_agora = bytearray(w * h)
     for y in range(h):
         base = y * w
         esquerda: int | None = None
@@ -1310,10 +1342,11 @@ def _restaurar_claro_entre_contornos_verticais(
                 for xx in range(esquerda + 1, x):
                     if not suporte[base + xx] and _claro_do_sujeito(xx, y):
                         restaurado[base + xx] = 255
+                        restaurado_agora[base + xx] = 1
             esquerda = x
     # Fecha micro-vaos horizontais (1-2 px) de antialias entre tracos ja
     # opacos: sem isso a abertura da limpeza de alfa corta a roupa restaurada.
-    # Fundo quase puro fica de fora para nao ligar vaos entre dedos/bracos.
+    # So fecha lacuna encostada em pixel restaurado e nunca cobre fundo.
     for y in range(h):
         base = y * w
         x = 0
@@ -1325,7 +1358,13 @@ def _restaurar_claro_entre_contornos_verticais(
             while x < w and restaurado[base + x] < 128:
                 x += 1
             if inicio > 0 and x < w and (x - inicio) <= 2:
-                if not any(_fundo_estrito(xx, y) for xx in range(inicio, x)):
+                encostado = (
+                    restaurado_agora[base + inicio - 1]
+                    or restaurado_agora[base + x]
+                )
+                if encostado and not any(
+                    _fundo_claro(xx, y) for xx in range(inicio, x)
+                ):
                     for xx in range(inicio, x):
                         restaurado[base + xx] = 255
     return Image.frombytes("L", (w, h), bytes(restaurado))

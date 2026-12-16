@@ -225,6 +225,196 @@ def test_mascara_restaura_vestido_com_buraco_aberto_e_preserva_vaos(tmp_path):
     assert sum(1 for p in opacos if p[:3] == escuro[:3]) >= 500
 
 
+def test_mascara_nao_restaura_fundo_creme_em_vao_fechado(tmp_path):
+    w, h = 160, 160
+    fundo = (248, 245, 236, 255)
+    escuro = (35, 35, 35, 255)
+    img = Image.new("RGBA", (w, h), fundo)
+    pix = img.load()
+    alfa = Image.new("L", (w, h), 0)
+    ap = alfa.load()
+    # Moldura escura fechada com contornos verticais persistentes e apoio de
+    # alfa, isolando um vao fechado de fundo creme sem alfa.
+    for y in range(30, 131):
+        for x in range(40, 50):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+        for x in range(111, 121):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+    for y in range(30, 40):
+        for x in range(40, 121):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+    for y in range(121, 131):
+        for x in range(40, 121):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+    origem = tmp_path / "bruto.png"
+    img.save(origem)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+
+    destino = tmp_path / "sticker.png"
+    remotion_m4.recortar_sticker(
+        origem, destino, borda_px=0, mascara=caminho_alfa,
+    )
+    with Image.open(destino) as out:
+        rgba = out.convert("RGBA")
+    largura, altura = rgba.size
+    opacos = [
+        rgba.getpixel((x, y))
+        for y in range(altura)
+        for x in range(largura)
+        if rgba.getpixel((x, y))[3] >= 128
+    ]
+    assert sum(1 for p in opacos if p[:3] == fundo[:3]) == 0, (
+        "fundo creme medido nas bordas nao pode voltar opaco em vao fechado"
+    )
+    assert sum(1 for p in opacos if p[:3] == escuro[:3]) >= 500
+
+
+def test_mascara_nao_fecha_vao_alheio_de_1_2px(tmp_path):
+    w, h = 160, 160
+    fundo = (253, 253, 253, 255)
+    escuro = (35, 35, 35, 255)
+    alheio = (200, 120, 120, 255)
+    img = Image.new("RGBA", (w, h), fundo)
+    pix = img.load()
+    alfa = Image.new("L", (w, h), 0)
+    ap = alfa.load()
+    for y in range(20, 70):
+        for x in range(30, 130):
+            pix[x, y] = escuro
+            ap[x, y] = 255
+    # Vao vertical de 2 px na metade de cima, longe de qualquer restauracao.
+    for y in range(20, 70):
+        for x in range(80, 82):
+            pix[x, y] = alheio
+            ap[x, y] = 0
+    origem = tmp_path / "bruto.png"
+    img.save(origem)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+
+    destino = tmp_path / "sticker.png"
+    remotion_m4.recortar_sticker(
+        origem, destino, borda_px=0, mascara=caminho_alfa,
+    )
+    with Image.open(destino) as out:
+        rgba = out.convert("RGBA")
+    largura, altura = rgba.size
+    opacos = [
+        rgba.getpixel((x, y))
+        for y in range(altura)
+        for x in range(largura)
+        if rgba.getpixel((x, y))[3] >= 128
+    ]
+    assert sum(1 for p in opacos if p[:3] == alheio[:3]) == 0, (
+        "vao de 1-2 px sem restauracao ao lado nao pode ser fechado"
+    )
+
+
+def test_mascara_preserva_vestido_real_claro_entre_contornos(tmp_path):
+    w, h = 180, 180
+    fundo = (253, 253, 253, 255)
+    escuro = (35, 35, 35, 255)
+    vestido_claro = (252, 255, 241, 255)
+    vestido_quase_branco = (253, 253, 241, 255)
+    img = Image.new("RGBA", (w, h), fundo)
+    pix = img.load()
+    alfa = Image.new("L", (w, h), 0)
+    ap = alfa.load()
+    for x0, x1 in ((45, 54), (126, 135)):
+        for y in range(20, h):
+            for x in range(x0, x1):
+                pix[x, y] = escuro
+                ap[x, y] = 255
+    for y in range(20, h):
+        for x in range(54, 126):
+            pix[x, y] = vestido_claro if y < 90 else vestido_quase_branco
+            ap[x, y] = 255
+    for y in range(60, h):
+        for x in range(70, 111):
+            ap[x, y] = 0
+    origem = tmp_path / "bruto.png"
+    img.save(origem)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+
+    destino = tmp_path / "sticker.png"
+    remotion_m4.recortar_sticker(
+        origem, destino, borda_px=0, mascara=caminho_alfa,
+    )
+    with Image.open(destino) as out:
+        rgba = out.convert("RGBA")
+    largura, altura = rgba.size
+    opacos = [
+        rgba.getpixel((x, y))
+        for y in range(altura)
+        for x in range(largura)
+        if rgba.getpixel((x, y))[3] >= 128
+    ]
+    assert sum(1 for p in opacos if p[:3] == vestido_quase_branco[:3]) >= 500, (
+        "vestido real 253,253,241 nao pode ser confundido com o fundo 253"
+    )
+    assert sum(1 for p in opacos if p[:3] == vestido_claro[:3]) >= 500, (
+        "vestido real 252,255,241 deveria continuar opaco"
+    )
+
+
+def test_mascara_micro_vao_de_fundo_adjacente_a_restaurado_fica_aberto(tmp_path):
+    w, h = 180, 180
+    fundo = (248, 245, 236, 255)
+    escuro = (35, 35, 35, 255)
+    vestido = (252, 255, 241, 255)
+    img = Image.new("RGBA", (w, h), fundo)
+    pix = img.load()
+    alfa = Image.new("L", (w, h), 0)
+    ap = alfa.load()
+    for x0, x1 in ((45, 54), (126, 135)):
+        for y in range(20, h):
+            for x in range(x0, x1):
+                pix[x, y] = escuro
+                ap[x, y] = 255
+    for y in range(20, h):
+        for x in range(54, 126):
+            pix[x, y] = vestido
+            ap[x, y] = 255
+    # Buraco de alfa no vestido (topo) e fresta de 2 px com cor do fundo
+    # no meio do tecido restaurado: a fresta e cor de fundo, nao fecha.
+    for y in range(25, 60):
+        for x in range(70, 111):
+            ap[x, y] = 0
+        for x in range(90, 92):
+            ap[x, y] = 0
+    for y in range(25, 60):
+        for x in range(90, 92):
+            pix[x, y] = fundo
+    origem = tmp_path / "bruto.png"
+    img.save(origem)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+
+    destino = tmp_path / "sticker.png"
+    remotion_m4.recortar_sticker(
+        origem, destino, borda_px=0, mascara=caminho_alfa,
+    )
+    with Image.open(destino) as out:
+        rgba = out.convert("RGBA")
+    largura, altura = rgba.size
+    opacos = [
+        rgba.getpixel((x, y))
+        for y in range(altura)
+        for x in range(largura)
+        if rgba.getpixel((x, y))[3] >= 128
+    ]
+    assert sum(1 for p in opacos if p[:3] == fundo[:3]) == 0, (
+        "micro-vao de 1-2 px com cor do fundo nao pode ser fechado"
+    )
+    assert sum(1 for p in opacos if p[:3] == vestido[:3]) >= 800
+
+
 def test_mascara_so_com_fundo_externo_levanta_value_error(tmp_path):
     origem = tmp_path / "bruto.png"
     Image.new("RGBA", (40, 40), (250, 250, 250, 255)).save(origem)
