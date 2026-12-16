@@ -1131,6 +1131,49 @@ def _mascara_do_alfa(origem: str | Path, tamanho: tuple[int, int]) -> Image.Imag
     return alfa.point(lambda v: 0 if v < 128 else v)
 
 
+def _limitar_mascara_fundo_externo(img: Image.Image, mascara: Image.Image) -> Image.Image:
+    """Tira da mascara so o fundo quase branco conectado a borda externa.
+
+    O BiRefNet as vezes inventa uma saia/aba de fundo branco abaixo do sujeito.
+    O flood-fill aqui parte da borda do original e so alcanca pixeis quase
+    brancos; nessa regiao o alfa vira 0. Brancos internos, cores claras e roupa
+    separados da borda por qualquer pixel nao quase branco ficam intactos.
+    """
+    w, h = img.size
+    pix = img.load()
+
+    def _claro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
+
+    bg = bytearray(w * h)
+    q: collections.deque[tuple[int, int]] = collections.deque()
+    for x in range(w):
+        for y in (0, h - 1):
+            if _claro(x, y) and not bg[y * w + x]:
+                bg[y * w + x] = 1
+                q.append((x, y))
+    for y in range(h):
+        for x in (0, w - 1):
+            if _claro(x, y) and not bg[y * w + x]:
+                bg[y * w + x] = 1
+                q.append((x, y))
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not bg[idx] and _claro(nx, ny):
+                    bg[idx] = 1
+                    q.append((nx, ny))
+
+    dados = bytearray(mascara.tobytes())
+    for idx, externo in enumerate(bg):
+        if externo:
+            dados[idx] = 0
+    return Image.frombytes("L", (w, h), bytes(dados))
+
+
 def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
     """Flood-fill nas bordas claras: mascara L com brancos internos preservados."""
     w, h = img.size
@@ -1215,9 +1258,10 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
     w, h = img.size
     if mascara is not None:
         fg_mask = _mascara_do_alfa(mascara, (w, h))
+        fg_mask = _limitar_mascara_fundo_externo(img, fg_mask)
         if fg_mask.getbbox() is None:
-            # Mascara binarizada no limiar 128 saiu vazia: o chamador cai no
-            # flood-fill e apaga o cache -alfa.
+            # Mascara binarizada no limiar 128 (ou so fundo externo) saiu
+            # vazia: o chamador cai no flood-fill e apaga o cache -alfa.
             raise ValueError("mascara de alfa vazia no limiar da remocao de fundo")
     else:
         fg_mask = _mascara_fundo_branco(img)
