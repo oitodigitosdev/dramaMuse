@@ -9,7 +9,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 
 import pytest
@@ -282,7 +282,7 @@ def test_slots_invalidos_recusam(monkeypatch, valor):
 
 # --- agendamento de verdade (Buffer falso) -----------------------------------
 
-def test_agenda_no_horario_livre_e_o_seguinte_vai_para_o_proximo(tmp_path, buffer):
+def test_agenda_no_horario_livre_e_o_segundo_do_dia_nao_vai_para_amanha(tmp_path, buffer):
     out = tmp_path / "out"
     primeiro = episodio(out, "s01e21-gerado")
     segundo = episodio(out, "s01e22-gerado")
@@ -293,7 +293,14 @@ def test_agenda_no_horario_livre_e_o_seguinte_vai_para_o_proximo(tmp_path, buffe
     assert json.loads(Path(primeiro, "publicacao.json").read_text())["resumo"] == "agendado"
 
     rel2 = auto_agendar.agendar(segundo, agora=AGORA, canais=["youtube"], out=str(out))
-    assert rel2["agendar"] == AMANHA
+    assert rel2["ok"] is False and rel2["agendar"] is None
+    assert rel2["motivo"] == auto_agendar.MOTIVO_DIA_OCUPADO
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE] and buffer.uploads == 1
+    assert not Path(segundo, "publicacao.json").exists()
+
+    amanha = datetime(2026, 10, 25, 6, 0, tzinfo=FUSO)
+    rel3 = auto_agendar.agendar(segundo, agora=amanha, canais=["youtube"], out=str(out))
+    assert rel3["ok"] is True and rel3["agendar"] == AMANHA
     assert [p["dueAt"] for p in buffer.posts] == [HOJE, AMANHA]
     # o journal do primeiro continua no horario dele: nada foi duplicado
     assert auto_agendar.horarios_ocupados(str(out))[
@@ -403,8 +410,12 @@ def test_dois_agendadores_nao_escolhem_o_mesmo_horario(tmp_path, buffer):
         thread.join(30)
 
     assert erros == []
-    assert sorted(rel["agendar"] for rel in resultados.values()) == sorted([HOJE, AMANHA])
-    assert sorted(post["dueAt"] for post in buffer.posts) == sorted([HOJE, AMANHA])
+    assert sorted(rel["ok"] for rel in resultados.values()) == [False, True]
+    vencedor = next(rel for rel in resultados.values() if rel["ok"])
+    bloqueado = next(rel for rel in resultados.values() if not rel["ok"])
+    assert vencedor["agendar"] == HOJE
+    assert bloqueado["motivo"] == auto_agendar.MOTIVO_DIA_OCUPADO
+    assert [post["dueAt"] for post in buffer.posts] == [HOJE]
 
 
 def test_journal_ja_agendado_nao_e_reagendado(tmp_path, buffer):
@@ -591,6 +602,29 @@ def test_cli_dry_run_de_avulso_imprime_o_id(tmp_path, capsys):
 
 
 # --- CLI / dry-run ------------------------------------------------------------
+
+def test_cli_dry_run_indica_dia_ocupado_sem_efeitos(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "out"
+    ocupante = episodio(out, "s01e21-gerado")
+    journal_legado(ocupante, datetime.now(FUSO).isoformat())
+
+    def proibido(*args, **kwargs):
+        raise AssertionError("dry-run nao pode chamar o Buffer")
+
+    monkeypatch.setattr(publicar, "publicar_episodio", proibido)
+    antes = sorted(p.name for p in out.iterdir())
+    journal_antes = Path(ocupante, "publicacao.json").read_text(encoding="utf-8")
+
+    assert auto_agendar.main(["--episodio", "s01e22", "--out", str(out),
+                              "--dry-run"]) == 0
+    saida = capsys.readouterr().out
+    assert (f"NAO_AGENDADO s01e22 {auto_agendar.MOTIVO_DIA_OCUPADO}: "
+            "nada agendado") in saida
+    assert "AGENDARIA" not in saida
+    assert sorted(p.name for p in out.iterdir()) == antes
+    assert Path(ocupante, "publicacao.json").read_text(encoding="utf-8") == \
+        journal_antes
+
 
 def test_cli_dry_run_nao_publica_nem_cria_journal(tmp_path, monkeypatch, capsys):
     out = tmp_path / "out"
@@ -912,17 +946,19 @@ def test_t2_espera_minimo_proprio_e_agenda_apos_tres_liberacoes(
     assert buffer.posts == [] and buffer.uploads == 0
     assert Path(pasta, "espera_marcos.json").exists()
 
-    for numero in (22, 23, 24):
+    for indice, numero in enumerate((22, 23, 24), start=1):
         ep = episodio(out, f"s01e{numero}-gerado", renderer="remotion_t2")
+        dia = AGORA + timedelta(days=indice)
         assert auto_agendar.liberar(
-            ep, agora=AGORA, canais=["youtube"], out=str(out))["ok"] is True
+            ep, agora=dia, canais=["youtube"], out=str(out))["ok"] is True
 
     dados = auto_agendar.ler_liberacoes(str(out))
     assert dados["seguidas"] == 0
     assert dados["por_renderer"]["remotion_t2"]["seguidas"] == 3
 
     quarto = episodio(out, "s01e25-gerado", renderer="remotion_t2")
-    rel4 = auto_agendar.agendar(quarto, agora=AGORA, canais=["youtube"], out=str(out))
+    rel4 = auto_agendar.agendar(quarto, agora=AGORA + timedelta(days=4),
+                                canais=["youtube"], out=str(out))
     assert rel4["ok"] is True
     assert not Path(quarto, "espera_marcos.json").exists()
 
@@ -1213,8 +1249,11 @@ def test_cli_liberar_e_recusar_sem_out_usam_pasta_pai_em_outro_cwd(
     ep_recusar = episodio(dados_real, "s01e23-gerado", renderer="ffmpeg")
 
     real_quando = auto_agendar._quando_agendar
-    monkeypatch.setattr(auto_agendar, "_quando_agendar",
-                        lambda pasta, *, out, agora: real_quando(pasta, out=out, agora=AGORA))
+
+    def quando_agora(pasta, *, out, agora, ocupados=None):
+        return real_quando(pasta, out=out, agora=AGORA, ocupados=ocupados)
+
+    monkeypatch.setattr(auto_agendar, "_quando_agendar", quando_agora)
 
     monkeypatch.setattr(sys, "argv", ["dramamuse", "--liberar", "--episodio", ep_liberar])
     cli.main()
@@ -1317,8 +1356,8 @@ def test_liberar_pega_trava_uma_vez_e_serializa_contador(tmp_path, buffer, monke
 
     assert erros == []
     assert len(aquisicoes) == 2
-    assert auto_agendar.ler_liberacoes(str(out))["seguidas"] == 2
-    assert sorted(post["dueAt"] for post in buffer.posts) == sorted([HOJE, AMANHA])
+    assert auto_agendar.ler_liberacoes(str(out))["seguidas"] == 1
+    assert [post["dueAt"] for post in buffer.posts] == [HOJE]
 
 
 def test_agendar_evita_verified_duplicado_com_recibo_vigente_e_cai_no_fallback(tmp_path, monkeypatch):
@@ -1342,6 +1381,26 @@ def test_agendar_evita_verified_duplicado_com_recibo_vigente_e_cai_no_fallback(t
     rel2 = auto_agendar.agendar(p2, agora=AGORA, canais=["youtube"], publicar_fn=pub, out=str(out))
     assert rel2["ok"] is True and len(chamadas) == 1
 
+
+
+def test_agendar_le_journals_uma_vez_sob_a_trava(tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    chamadas = []
+    original = auto_agendar.horarios_ocupados
+
+    def contar(*args, **kwargs):
+        chamadas.append((args, kwargs))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(auto_agendar, "horarios_ocupados", contar)
+
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"],
+                               out=str(out))
+
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert len(chamadas) == 1
+    assert chamadas[0][1].get("ignorar") == pasta
 
 
 def test_rotacao_publica_cada_avulso_uma_vez_no_proximo_horario(
@@ -1373,7 +1432,8 @@ def test_rotacao_publica_cada_avulso_uma_vez_no_proximo_horario(
         formatos.add("r5" if video == "atlas" else formato["template"])
         pares.add((video, formato["template"]))
         episodio_avulso(out, nome, renderer=renderers[video])
-        rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+        agora = AGORA + timedelta(days=i)
+        rel = auto_agendar.agendar(pasta, agora=agora, canais=["youtube"], out=str(out))
         assert rel["ok"] and rel["id"] == nome
         assert buffer.posts[-1]["dueAt"] == rel["agendar"]
     assert escolhidos == dict.fromkeys(renderers, 4)
@@ -1407,13 +1467,16 @@ def test_autorizacao_integrada_dos_cinco_renderers_intercalados(
     renderers = ["remotion_m4", "remotion_t2", "remotion_t3",
                  "remotion_t4", "remotion_t5"]
     out = tmp_path / "out"
+    dia = 0
 
     for rodada in range(3):
         for renderer in renderers:
+            dia += 1
+            agora = AGORA + timedelta(days=dia)
             pasta = episodio_avulso(
                 out, f"avulso-{renderer}-r{rodada}", renderer=renderer)
             posts_antes = len(buffer.posts)
-            rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"],
+            rel = auto_agendar.agendar(pasta, agora=agora, canais=["youtube"],
                                        out=str(out))
             assert rel["ok"] is False and rel["esperando"] is True
             assert rel["motivo"] == "liberacoes_pendentes"
@@ -1421,7 +1484,7 @@ def test_autorizacao_integrada_dos_cinco_renderers_intercalados(
             assert Path(pasta, "espera_marcos.json").exists()
             assert len(buffer.posts) == posts_antes
 
-            liberado = auto_agendar.liberar(pasta, agora=AGORA,
+            liberado = auto_agendar.liberar(pasta, agora=agora,
                                             canais=["youtube"], out=str(out))
             assert liberado["ok"] is True and liberado["liberado"] is True
             assert not Path(pasta, "espera_marcos.json").exists()
@@ -1433,11 +1496,12 @@ def test_autorizacao_integrada_dos_cinco_renderers_intercalados(
             assert auto_agendar._seguidas_de(dados, renderer) == rodada + 1
 
     for renderer in renderers:
+        dia += 1
         quarto = episodio_avulso(
             out, f"avulso-{renderer}-quarto", renderer=renderer)
         posts_antes = len(buffer.posts)
-        rel = auto_agendar.agendar(quarto, agora=AGORA, canais=["youtube"],
-                                   out=str(out))
+        rel = auto_agendar.agendar(quarto, agora=AGORA + timedelta(days=dia),
+                                   canais=["youtube"], out=str(out))
         assert rel["ok"] is True and not rel.get("esperando")
         assert rel["agendar"] is not None
         assert not Path(quarto, "espera_marcos.json").exists()
@@ -1470,3 +1534,137 @@ def test_qa_visual_inconclusivo_exige_revisao_apos_liberacoes(tmp_path, monkeypa
             "renderer": renderer, "metricas": {"estilo_aprovado": aprovado}}))
         espera = agenda._estado_espera(str(tmp_path), str(tmp_path))
         assert espera == (None if aprovado else ("revisao_visual", 3, 3))
+
+
+# --- um episodio distinto por dia civil de Sao Paulo --------------------------
+
+def test_dois_turnos_do_dia_nao_agendam_dois_episodios(tmp_path, buffer):
+    out = tmp_path / "out"
+    manha = episodio_avulso(out, "avulso-2026-10-24-manha")
+    noite = episodio_avulso(out, "avulso-2026-10-24-noite")
+
+    cedo = datetime(2026, 10, 24, 6, 0, tzinfo=FUSO)
+    rel1 = auto_agendar.agendar(manha, agora=cedo, canais=["youtube"], out=str(out))
+    assert rel1["ok"] is True and rel1["agendar"] == MANHA_HOJE
+
+    tarde = datetime(2026, 10, 24, 18, 0, tzinfo=FUSO)
+    rel2 = auto_agendar.agendar(noite, agora=tarde, canais=["youtube"], out=str(out))
+    assert rel2["ok"] is False
+    assert rel2["motivo"] == auto_agendar.MOTIVO_DIA_OCUPADO
+    assert rel2["agendar"] is None
+    assert [p["dueAt"] for p in buffer.posts] == [MANHA_HOJE]
+    assert buffer.uploads == 1
+    assert not Path(noite, "publicacao.json").exists()
+    # A API generica de slots continua escolhendo o proximo horario livre.
+    assert auto_agendar.proximo_slot_livre(out=str(out), agora=tarde).isoformat() == HOJE
+
+
+def test_dia_ocupado_na_liberacao_nao_conta_nem_apaga_espera(
+        tmp_path, buffer, monkeypatch):
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "0")
+    out = tmp_path / "out"
+    primeiro = episodio(out, "s01e21-gerado", renderer="remotion_m4")
+    assert auto_agendar.agendar(
+        primeiro, agora=AGORA, canais=["youtube"], out=str(out))["ok"] is True
+
+    monkeypatch.setenv(auto_agendar.VARIAVEL_MIN, "3")
+    esperado = episodio(out, "s01e22-gerado", renderer="remotion_m4")
+    espera_rel = auto_agendar.agendar(
+        esperado, agora=AGORA, canais=["youtube"], out=str(out))
+    assert espera_rel["esperando"] is True
+    assert espera_rel["motivo"] == "liberacoes_pendentes"
+    assert Path(esperado, "espera_marcos.json").exists()
+    antes = Path(esperado, "espera_marcos.json").read_text(encoding="utf-8")
+
+    rel = auto_agendar.liberar(esperado, agora=AGORA, canais=["youtube"],
+                               out=str(out))
+    assert rel["ok"] is False and rel["motivo"] == auto_agendar.MOTIVO_DIA_OCUPADO
+    assert not rel.get("liberado")
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+    assert buffer.uploads == 1
+    assert Path(esperado, "espera_marcos.json").read_text(encoding="utf-8") == antes
+    dados = auto_agendar.ler_liberacoes(str(out))
+    assert dados["seguidas"] == 0 and dados["historico"] == []
+    assert not Path(esperado, "publicacao.json").exists()
+
+
+def test_dia_civil_de_sao_paulo_conta_horario_utc_do_mesmo_dia(tmp_path, buffer):
+    from datetime import timezone
+
+    out = tmp_path / "out"
+    ocupado = episodio(out, "s01e21-gerado")
+    # 2026-10-25T00:00Z = 2026-10-24 21:00 em Sao Paulo.
+    journal_legado(ocupado, "2026-10-25T00:00:00+00:00")
+    novo = episodio(out, "s01e22-gerado")
+    # 01:00Z do dia 25 ainda e 22:00 do dia 24 em Sao Paulo.
+    agora = datetime(2026, 10, 25, 1, 0, tzinfo=timezone.utc)
+
+    rel = auto_agendar.agendar(novo, agora=agora, canais=["youtube"], out=str(out))
+
+    assert rel["ok"] is False and rel["motivo"] == auto_agendar.MOTIVO_DIA_OCUPADO
+    assert buffer.posts == [] and buffer.uploads == 0
+
+
+def test_horario_utc_de_amanha_em_sao_paulo_nao_ocupa_hoje(tmp_path, buffer):
+    from datetime import timezone
+
+    out = tmp_path / "out"
+    amanha = episodio(out, "s01e21-gerado")
+    # 2026-10-25T03:30Z = 2026-10-25 00:30 em Sao Paulo (dia seguinte).
+    journal_legado(amanha, "2026-10-25T03:30:00+00:00")
+    novo = episodio(out, "s01e22-gerado")
+    agora = datetime(2026, 10, 24, 13, 0, tzinfo=timezone.utc)  # 10:00 SP
+
+    rel = auto_agendar.agendar(novo, agora=agora, canais=["youtube"], out=str(out))
+
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE]
+
+
+def test_retirada_do_episodio_libera_o_dia_para_outro(tmp_path, buffer):
+    out = tmp_path / "out"
+    primeiro = episodio(out, "s01e21-gerado")
+    segundo = episodio(out, "s01e22-gerado")
+    assert auto_agendar.agendar(
+        primeiro, agora=AGORA, canais=["youtube"], out=str(out))["ok"] is True
+    assert auto_agendar.agendar(
+        segundo, agora=AGORA, canais=["youtube"], out=str(out))["motivo"] == \
+        auto_agendar.MOTIVO_DIA_OCUPADO
+
+    Path(primeiro, "publicacao.json").write_text(json.dumps({"operacoes": [{
+        "intencao": {"schedule": HOJE},
+        "destinos": {"youtube": {"estado": {"tipo": "retirado"}}}}]}),
+        encoding="utf-8")
+
+    rel = auto_agendar.agendar(segundo, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["ok"] is True and rel["agendar"] == HOJE
+    assert [p["dueAt"] for p in buffer.posts] == [HOJE, HOJE]
+
+
+def test_historico_ilegivel_no_dia_bloqueia_antes_do_upload(tmp_path, buffer):
+    out = tmp_path / "out"
+    estragado = out / "s01e21-gerado"
+    estragado.mkdir(parents=True)
+    (estragado / "temporada.json").write_text(json.dumps({"id": "s01e21"}),
+                                             encoding="utf-8")
+    Path(estragado, "publicacao.json").write_text("{nao e json", encoding="utf-8")
+    novo = episodio(out, "s01e22-gerado")
+
+    with pytest.raises(auto_agendar.RecusaAgenda, match="ilegivel"):
+        auto_agendar.agendar(novo, agora=AGORA, canais=["youtube"], out=str(out))
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert not Path(novo, "publicacao.json").exists()
+
+
+def test_retomada_do_mesmo_id_preparado_nao_e_bloqueada_pelo_proprio_journal(
+        tmp_path, buffer, monkeypatch):
+    out = tmp_path / "out"
+    pasta = episodio(out, "s01e21-gerado")
+    _host_fora(monkeypatch)
+    with pytest.raises(RuntimeError, match="Cloudinary indisponivel"):
+        publicar.publicar_episodio(pasta, servicos=["youtube"], agendar=HOJE)
+    assert auto_agendar.horarios_ocupados(str(out), ignorar=pasta) == {}
+
+    _host_ok(monkeypatch, buffer)
+    rel = auto_agendar.agendar(pasta, agora=AGORA, canais=["youtube"], out=str(out))
+    assert rel["ok"] is True and rel["agendar"] == HOJE

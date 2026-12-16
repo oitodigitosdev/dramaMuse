@@ -24,7 +24,7 @@ Senao roda a mesma verificacao local da CLI `--verificar` (sem TTS, imagem, LLM
 ou Jev, sem tocar em `roteiro.json`), ate `DRAMAMUSE_PENDENTES_MAX_VERIFICAR`
 reverificacoes por turno (padrao 3, so contando verificacoes que rodaram sem
 cache), e, se aprovar, agenda pelo mesmo caminho do job (`auto_agendar.agendar`).
-A primeira agenda para o turno.
+A primeira agenda para o turno ou para no primeiro `dia_ocupado`.
 
 So age com `DRAMAMUSE_AUTO_AGENDAR=1`; com `DRAMAMUSE_EN_DRY=1` nao verifica nem
 agenda. Falha de um pendente nunca muda o codigo de saida do turno: este modulo
@@ -214,7 +214,8 @@ def processar(out: str | None = None, *, exceto: str | None = None,
                 break
             resultados.append(Resultado(ident, "pulado",
                                         str(agenda.get("motivo") or "desligado")))
-            if agenda.get("esperando"):
+            if (agenda.get("esperando")
+                    or agenda.get("motivo") == auto_agendar.MOTIVO_DIA_OCUPADO):
                 break
         except auto_agendar.RecusaAgenda as exc:
             # Congelado/historico/sem id: este candidato nao serve, tenta o proximo.

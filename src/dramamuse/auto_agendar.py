@@ -12,6 +12,13 @@ Regras que este modulo garante:
   `DRAMAMUSE_DADOS/out/*/publicacao.json` (`intencao.schedule`, `dueAt` dos posts e
   `agendamento` de rascunho); so conta o horario que ainda der a margem do Buffer
   (30 min) a partir de agora;
+- **um episodio distinto por dia civil de Sao Paulo**: nos turnos automaticos e na
+  liberacao manual, a decisao e tomada dentro da trava da agenda com releitura dos
+  journals. Se o dia civil de hoje ja tem episodio de outro id, devolve
+  `motivo="dia_ocupado"` sem upload/Buffer, sem empurrar para amanha, sem contar
+  liberacao e sem apagar a espera; retomada do mesmo id (journal `preparado`) e
+  horarios congelados continuam valendo. `proximo_slot_livre`/`proximo_horario`
+  seguem genericos para outros usos;
 - **nada de episodio congelado ou republicado**: E11-E16 e o E20 (todos no ar) e
   pasta com `publicacao-tentativa.json` ou journal fora de "preparado" (historico)
   recusam, antes de qualquer chamada; journal "preparado" (nada saiu) retoma a
@@ -31,7 +38,9 @@ Regras que este modulo garante:
   (`publicacao.json`/`publicacao-tentativa.json`) por link e recusada: gravar
   atraves do link escreveria fora da pasta do episodio;
 - **dry-run offline**: so le journals e imprime `AGENDARIA <id> <ISO>`, sem LLM,
-  sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run;
+  sem upload, sem Buffer; congelado/E20 tambem recusa no dry-run, e dia civil de
+  Sao Paulo ja ocupado por outro id imprime `NAO_AGENDADO <id> dia_ocupado`,
+  como o `agendar`;
 - **agenda desligada por padrao**: so `DRAMAMUSE_AUTO_AGENDAR=1` (ou
   true/sim/yes/on) agenda; ausente, vazia ou qualquer outro valor so gera e
   verifica. `DRAMAMUSE_AUTO_AGENDAR_SLOTS=HH:MM,...` troca a lista de horarios
@@ -87,6 +96,7 @@ ARQUIVO_ESPERA = "espera_marcos.json"
 ARQUIVO_RECUSA = "recusado_marcos.json"
 ARQUIVO_LIBERACOES = "liberacoes.json"
 CODIGO_ESPERA = 3  # o wrapper do job converte em sucesso do turno
+MOTIVO_DIA_OCUPADO = "dia_ocupado"
 
 
 def pasta_out(explicito: str | None = None) -> str:
@@ -516,17 +526,68 @@ def _schedule_congelado(pasta: str) -> str | None:
     return None
 
 
-def _quando_agendar(pasta: str, *, out: str, agora: datetime | None) -> str:
+def _ocupantes_do_dia(ocupados: dict[datetime, list[str]], ident: str,
+                      agora: datetime) -> list[str]:
+    """Ids distintos do episodio que ja ocupam o dia civil de `agora` em Sao Paulo."""
+    dia = agora.astimezone(publicar.FUSO_PADRAO).date()
+    achados: list[str] = []
+    for horario, ids in ocupados.items():
+        if horario.astimezone(publicar.FUSO_PADRAO).date() != dia:
+            continue
+        for outro in ids:
+            if outro != ident and outro not in achados:
+                achados.append(outro)
+    return sorted(achados)
+
+
+def _dia_tem_outro(quando: datetime, ocupados: dict[datetime, list[str]],
+                   ident: str) -> bool:
+    """True se o dia civil de `quando` ja tem episodio de outro id."""
+    dia = quando.astimezone(publicar.FUSO_PADRAO).date()
+    return any(
+        horario.astimezone(publicar.FUSO_PADRAO).date() == dia
+        and any(outro != ident for outro in ids)
+        for horario, ids in ocupados.items())
+
+
+def _ocupados_um_por_dia(ocupados: dict[datetime, list[str]],
+                         ident: str) -> dict[datetime, list[str]]:
+    """`ocupados` com todos os slots de dias ja ocupados por outro id marcados.
+
+    Usado so na escolha de agendamento; `proximo_slot_livre` continua generico.
+    """
+    if not ocupados:
+        return {}
+    bloqueados = dict(ocupados)
+    horarios = slots()
+    dias = {
+        horario.astimezone(publicar.FUSO_PADRAO).date()
+        for horario, ids in ocupados.items()
+        if any(outro != ident for outro in ids)
+    }
+    for dia in dias:
+        for horario in horarios:
+            alvo = datetime.combine(dia, horario, tzinfo=publicar.FUSO_PADRAO)
+            bloqueados.setdefault(alvo, [])
+    return bloqueados
+
+
+def _quando_agendar(pasta: str, *, out: str, agora: datetime | None,
+                    ocupados: dict[datetime, list[str]] | None = None) -> str:
     """Horario congelado ainda valido e livre, senao o proximo slot livre."""
     agora = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(publicar.FUSO_PADRAO)
-    ocupados = horarios_ocupados(out, ignorar=pasta)
+    if ocupados is None:
+        ocupados = horarios_ocupados(out, ignorar=pasta)
+    ident = _id_da_pasta(pasta) or ""
     if publicar.estado_publicacao(pasta) == "preparado":
         congelado = _schedule_congelado(pasta)
         quando = _horario_de(congelado) if congelado else None
         if (congelado and quando is not None and quando - agora >= publicar.MARGEM_PADRAO
-                and quando not in ocupados):
+                and quando not in ocupados
+                and not _dia_tem_outro(quando, ocupados, ident)):
             return congelado
-    return proximo_horario(out=out, agora=agora, ocupados=ocupados)
+    return proximo_horario(out=out, agora=agora,
+                           ocupados=_ocupados_um_por_dia(ocupados, ident))
 
 
 @contextlib.contextmanager
@@ -607,6 +668,10 @@ def agendar(pasta: str, *, agora: datetime | None = None,
     `espera_marcos.json` e avisa so enquanto nao foi entregue. `ignorar_espera=True`
     (usado pelo `--liberar`) segue adiante sem criar/consultar a espera nem bloquear
     por `recusado_marcos.json`; a verificacao continua obrigatoria.
+
+    Sob a trava da agenda, relendo os journals, se o dia civil de Sao Paulo de
+    `agora` ja tem episodio de outro id devolve `ok=False`/`motivo="dia_ocupado"`
+    sem chamar o Buffer, sem contar liberacao e sem apagar a espera.
     """
     ident, avulso = _identidade(pasta)
     if not ident:
@@ -634,6 +699,8 @@ def agendar(pasta: str, *, agora: datetime | None = None,
         artifacts.verified(pasta)  # recibo atual do verificar, sem TOCTOU
     out = out or pasta_out()
     with _trava_agenda(out):
+        momento = (agora or datetime.now(publicar.FUSO_PADRAO)).astimezone(
+            publicar.FUSO_PADRAO)
         if not ignorar_espera:
             if (Path(pasta) / ARQUIVO_RECUSA).exists():
                 raise RecusaAgenda(f"{ident}: recusado pelo Marcos ({ARQUIVO_RECUSA}); "
@@ -641,11 +708,16 @@ def agendar(pasta: str, *, agora: datetime | None = None,
             estado = _estado_espera(pasta, out)
             if estado is not None:
                 motivo, seguidas, minimo = estado
-                avisado = _registrar_espera(pasta, ident, motivo, seguidas, minimo, agora)
+                avisado = _registrar_espera(pasta, ident, motivo, seguidas, minimo,
+                                            momento)
                 return {"ok": False, "motivo": motivo, "id": ident, "agendar": None,
                         "resultados": [], "esperando": True, "aviso": avisado,
                         "liberacoes_seguidas": seguidas, "minimo": minimo}
-        quando = _quando_agendar(pasta, out=out, agora=agora)
+        ocupados = horarios_ocupados(out, ignorar=pasta)
+        if _ocupantes_do_dia(ocupados, ident, momento):
+            return {"ok": False, "motivo": MOTIVO_DIA_OCUPADO, "id": ident,
+                    "agendar": None, "resultados": []}
+        quando = _quando_agendar(pasta, out=out, agora=momento, ocupados=ocupados)
         with custo.execucao(Path(pasta)):
             resultados = (publicar_fn or publicar.publicar_episodio)(
                 pasta, servicos=canais, agendar=quando)
@@ -669,7 +741,8 @@ def liberar(pasta: str, *, agora: datetime | None = None,
     remotion (`remotion_m4` ou `remotion_t2`), incrementa o contador daquele
     renderer em `<out>/liberacoes.json` dentro da mesma trava de agenda (o do
     `remotion_t2` mora em `por_renderer`). Liberar um ffmpeg ou renderer
-    desconhecido agenda, mas nao conta.
+    desconhecido agenda, mas nao conta. Se o dia civil de Sao Paulo ja tem outro
+    episodio, devolve `motivo="dia_ocupado"` sem contar nem apagar marcadores.
     """
     out = out or pasta_out()
     renderer = renderer_de(pasta)
@@ -760,7 +833,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise RecusaAgenda("--dry-run exige --episodio ou a pasta do episodio")
             if not avulso:
                 _conferir_congelado(ident)
-            quando = proximo_horario(out=args.out)
+            ocupados = horarios_ocupados(args.out)
+            momento = datetime.now(publicar.FUSO_PADRAO)
+            if _ocupantes_do_dia(ocupados, ident, momento):
+                print(f"NAO_AGENDADO {ident} {MOTIVO_DIA_OCUPADO}: nada agendado")
+                return 0
+            quando = proximo_horario(out=args.out, ocupados=ocupados)
             nota = "" if ligado() else f" ({VARIAVEL}=0: nao agenda)"
             print(f"AGENDARIA {ident} {quando}{nota}")
             return 0
@@ -771,7 +849,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ESPERA_MARCOS {rel['id']} {rel['motivo']}: nada agendado")
             return CODIGO_ESPERA
         if not rel["ok"]:
-            print(f"AGENDAR_DESLIGADO {rel['id']} {VARIAVEL}=0: nada agendado")
+            if rel["motivo"] == "desligado":
+                print(f"AGENDAR_DESLIGADO {rel['id']} {VARIAVEL}=0: nada agendado")
+            else:
+                print(f"NAO_AGENDADO {rel['id']} {rel['motivo']}: nada agendado")
             return 0
         print(f"AGENDADO {rel['id']} {rel['agendar']}")
         for resultado in rel["resultados"]:

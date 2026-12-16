@@ -1458,17 +1458,28 @@ def provar_trava_agendar_real() -> tuple[bool, str]:
             return False, "chamada concorrente de auto_agendar.agendar nao terminou"
         h0 = resultados[0].get("agendar")
         h1 = resultados[1].get("agendar")
-        if not h0 or not h1:
-            return False, f"chamadas concorrentes nao retornaram horario ({h0!r}, {h1!r})"
-        if h0 == h1:
+        if h0 and h1:
+            if h0 == h1:
+                return (
+                    False,
+                    f"duas chamadas concorrentes de auto_agendar.agendar escolheram o mesmo horario ({h0})",
+                )
             return (
-                False,
-                f"duas chamadas concorrentes de auto_agendar.agendar escolheram o mesmo horario ({h0})",
+                True,
+                f"_trava_agenda compartilhada em out ativa (agendar concorrente: {h0} != {h1})",
             )
-        return (
-            True,
-            f"_trava_agenda compartilhada em out ativa (agendar concorrente: {h0} != {h1})",
-        )
+        if not h0 and not h1:
+            return False, f"chamadas concorrentes nao retornaram horario ({h0!r}, {h1!r})"
+        bloqueado = [r for r in resultados
+                     if r.get("ok") is False
+                     and r.get("motivo") == auto_agendar.MOTIVO_DIA_OCUPADO]
+        if len(bloqueado) == 1:
+            return (
+                True,
+                f"_trava_agenda compartilhada em out ativa (segundo bloqueado no dia: "
+                f"{h0 or h1})",
+            )
+        return False, f"chamadas concorrentes nao retornaram horario ({h0!r}, {h1!r})"
 
 
 def detectar_trava_agendar() -> tuple[bool, str]:
