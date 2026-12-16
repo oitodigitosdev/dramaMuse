@@ -838,7 +838,9 @@ def main(argv: list[str] | None = None) -> int:
             if _ocupantes_do_dia(ocupados, ident, momento):
                 print(f"NAO_AGENDADO {ident} {MOTIVO_DIA_OCUPADO}: nada agendado")
                 return 0
-            quando = proximo_horario(out=args.out, ocupados=ocupados)
+            quando = proximo_horario(
+                out=args.out, agora=momento,
+                ocupados=_ocupados_um_por_dia(ocupados, ident))
             nota = "" if ligado() else f" ({VARIAVEL}=0: nao agenda)"
             print(f"AGENDARIA {ident} {quando}{nota}")
             return 0

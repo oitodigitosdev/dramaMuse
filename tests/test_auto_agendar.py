@@ -642,6 +642,30 @@ def test_cli_dry_run_nao_publica_nem_cria_journal(tmp_path, monkeypatch, capsys)
     assert not Path(pasta, "publicacao.json").exists()
 
 
+def test_cli_dry_run_alinha_com_agendamento_real_apos_a_margem(
+        tmp_path, buffer, monkeypatch, capsys):
+    out = tmp_path / "out"
+    amanha = episodio(out, "s01e21-gerado")
+    journal_legado(amanha, AMANHA)
+    momento = datetime(2026, 10, 24, 20, 40, tzinfo=FUSO)
+
+    class Relogio(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return momento if tz is None else momento.astimezone(tz)
+
+    monkeypatch.setattr(auto_agendar, "datetime", Relogio)
+    assert auto_agendar.main(["--episodio", "s01e22", "--out", str(out),
+                              "--dry-run"]) == 0
+    assert f"AGENDARIA s01e22 {DEPOIS}" in capsys.readouterr().out
+
+    certa = episodio(out, "s01e22-novo")
+    rel = auto_agendar.agendar(certa, agora=momento, canais=["youtube"],
+                               out=str(out))
+    assert rel["ok"] is True
+    assert rel["agendar"] == DEPOIS
+
+
 def test_cli_agenda_e_imprime_o_horario(tmp_path, buffer, capsys, monkeypatch):
     out = tmp_path / "out"
     pasta = episodio(out, "s01e21-gerado")
