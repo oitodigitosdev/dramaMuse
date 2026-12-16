@@ -693,8 +693,8 @@ def validar_roteiro(roteiro: dict) -> None:
             _validar_palavra(cid, cena["fala"], "camada aparece_na_palavra",
                              camada.get("aparece_na_palavra"), camada.get("ocorrencia"))
             _validar_palavra(cid, cena["fala"], "camada sai_na_palavra",
-                             camada.get("sai_na_palavra"), camada.get("sai_ocorrencia",
-                                                                         camada.get("ocorrencia")))
+                             camada.get("sai_na_palavra"),
+                             camada.get("sai_ocorrencia", 1))
 
         mascote = cena.get("mascote")
         if mascote is not None:
@@ -713,8 +713,8 @@ def validar_roteiro(roteiro: dict) -> None:
             _validar_palavra(cid, cena["fala"], "mascote aparece_na_palavra",
                              mascote.get("aparece_na_palavra"), mascote.get("ocorrencia"))
             _validar_palavra(cid, cena["fala"], "mascote sai_na_palavra",
-                             mascote.get("sai_na_palavra"), mascote.get("sai_ocorrencia",
-                                                                         mascote.get("ocorrencia")))
+                             mascote.get("sai_na_palavra"),
+                             mascote.get("sai_ocorrencia", 1))
 
         camera = cena.get("camera")
         _exigir(isinstance(camera, dict), f"cena {cid}: `camera` ausente")
@@ -4955,7 +4955,7 @@ def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str,
                 continue
             resultado_qa = qa_por_pose.get(pose)
             nota = _nota_do_juiz(resultado_qa)
-            if isinstance(resultado_qa, dict) and resultado_qa.get("defeito") is True:
+            if _defeito_concreto(resultado_qa):
                 motivo = "defeito concreto"
             elif nota is None:
                 motivo = "nota ausente ou inválida"
@@ -5746,7 +5746,7 @@ def _camada_props(camada: dict, aspecto: float, palavras: list[dict] | None = No
     if aparece is not None:
         props["aparece_em"] = round(float(aparece), 3)
     sai = _tempo_palavra(palavras, camada.get("sai_na_palavra"),
-                         int(camada.get("sai_ocorrencia", camada.get("ocorrencia")) or 1))
+                         int(camada.get("sai_ocorrencia", 1) or 1))
     if sai is not None:
         props["sai_em"] = round(sai, 3)
     if camada.get("olhos_brilham") is not None:
@@ -5810,7 +5810,7 @@ def _mascote_props(mascote: dict | None, aspectos_mascote: dict[str, float],
     if aparece is not None:
         props["aparece_em"] = round(aparece, 3)
     sai = _tempo_palavra(palavras, mascote.get("sai_na_palavra"),
-                         int(mascote.get("sai_ocorrencia", mascote.get("ocorrencia")) or 1))
+                         int(mascote.get("sai_ocorrencia", 1) or 1))
     if sai is not None:
         props["sai_em"] = round(sai, 3)
     return props

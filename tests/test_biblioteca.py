@@ -1392,3 +1392,22 @@ def test_objeto_com_defeito_e_nota_alta_nao_entra_no_catalogo(lib, tmp_path):
     assert not PILOTO._biblioteca_apos_qa(
         roteiro, imagens, saida, "ep", problemas=[], falha_frames=False)
     assert biblioteca.obter("abobora__ep") is None
+
+
+@pytest.mark.parametrize("nota", [9, None])
+def test_pose_recusada_por_bracos_false_registra_defeito_concreto(
+        lib, tmp_path, capsys, nota):
+    lib.mkdir(parents=True, exist_ok=True)
+    asset = {"id": "monstro", "tipo": "recorte", "papel": "monstro",
+             "sujeito": "a tall shadow", "nomes": []}
+    arquivo = _png(tmp_path / "monstro.png")
+    qa = {"nota": nota, "bracos": False}
+    assert not PILOTO._juiz_aprovou(qa)
+    assert PILOTO._importar_novos_na_biblioteca(
+        {"assets": [asset]},
+        [{"asset": asset, "pose": "base", "arquivo": arquivo,
+          "qa_estilo": qa}],
+        "ep") == []
+    assert biblioteca.obter("monstro__ep") is None
+    erro = capsys.readouterr().err
+    assert "pose base reprovada no juiz de estilo (defeito concreto)" in erro

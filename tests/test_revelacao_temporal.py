@@ -478,3 +478,81 @@ def test_camadas_e_mascote_tambem_separam_ocorrencias_de_entrada_e_saida():
         {"mascote_neutro": 1.0}, palavras)
     assert mascote["aparece_em"] == pytest.approx(0.0)
     assert mascote["sai_em"] == pytest.approx(0.6)
+
+
+def _roteiro_validavel(fala: str, alvo: str, **campos) -> dict:
+    assets = [
+        _fundo(),
+        {"id": "bicho", "tipo": "recorte", "papel": "monstro",
+         "sujeito": "a creature in the dark", "nomes": ["beast"]},
+    ]
+    cena = {
+        "id": "c01", "fala": fala, "fundo": "bg",
+        "camera": {"mov": "parada", "intensidade": 1.0},
+        "particulas": "nenhuma",
+    }
+    if alvo == "camada":
+        cena["camadas"] = [{
+            "asset": "bicho", "plano": "meio", "entrada": "pop",
+            "anim": "nenhuma", "x": 0.5, "y": 0.8, "altura": 0.5,
+            **campos,
+        }]
+    else:
+        cena["mascote"] = {
+            **_mascote(), "x": 0.5, "y": 0.8, "altura": 0.3, **campos,
+        }
+    return _minimo(assets, [cena])
+
+
+@pytest.mark.parametrize("alvo", ["camada", "mascote"])
+def test_validacao_de_saida_nao_herda_ocorrencia_da_entrada(alvo):
+    # Entrada na 2ª ocorrência; saída sem sai_ocorrencia usa a 1ª (default 1).
+    roteiro = _roteiro_validavel(
+        "beast beast vanished", alvo,
+        aparece_na_palavra="beast", ocorrencia=2,
+        sai_na_palavra="vanished")
+    piloto.validar_roteiro(roteiro)
+
+    # Saída explícita na 3ª ocorrência aceita com 3 aparições na fala.
+    roteiro = _roteiro_validavel(
+        "beast beast vanished vanished vanished", alvo,
+        aparece_na_palavra="beast", ocorrencia=2,
+        sai_na_palavra="vanished", sai_ocorrencia=3)
+    piloto.validar_roteiro(roteiro)
+
+    # E recusa quando a fala não tem a 3ª ocorrência.
+    roteiro = _roteiro_validavel(
+        "beast beast vanished vanished", alvo,
+        aparece_na_palavra="beast", ocorrencia=2,
+        sai_na_palavra="vanished", sai_ocorrencia=3)
+    with pytest.raises(ValueError, match="sai_na_palavra"):
+        piloto.validar_roteiro(roteiro)
+
+
+@pytest.mark.parametrize("sai_ocorrencia, esperado_sai", [(None, 0.4), (3, 0.8)])
+def test_props_de_saida_nao_herdam_ocorrencia_da_entrada(
+        sai_ocorrencia, esperado_sai):
+    palavras = [
+        {"t": "beast", "ini": 0.0, "fim": 0.1},
+        {"t": "beast", "ini": 0.2, "fim": 0.3},
+        {"t": "vanished", "ini": 0.4, "fim": 0.5},
+        {"t": "vanished", "ini": 0.6, "fim": 0.7},
+        {"t": "vanished", "ini": 0.8, "fim": 0.9},
+    ]
+    comum = {"aparece_na_palavra": "beast", "ocorrencia": 2,
+             "sai_na_palavra": "vanished"}
+    camada = {"asset": "bicho", "plano": "meio", "x": 0.5, "y": 0.8,
+              "altura": 0.5, **comum}
+    mascote = {**_mascote(), **comum}
+    if sai_ocorrencia is not None:
+        camada["sai_ocorrencia"] = sai_ocorrencia
+        mascote["sai_ocorrencia"] = sai_ocorrencia
+
+    props_camada = piloto._camada_props(camada, 1.0, palavras)
+    assert props_camada["aparece_em"] == pytest.approx(0.2)
+    assert props_camada["sai_em"] == pytest.approx(esperado_sai)
+
+    props_mascote = piloto._mascote_props(
+        mascote, {"mascote_parado_medo": 1.0}, palavras)
+    assert props_mascote["aparece_em"] == pytest.approx(0.2)
+    assert props_mascote["sai_em"] == pytest.approx(esperado_sai)
