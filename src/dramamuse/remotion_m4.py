@@ -956,6 +956,29 @@ def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
     return claros >= borda_total * limiar
 
 
+def _recorte_branco_defeituoso(origem: str | Path, fracao_minima: float = 0.02) -> bool:
+    """Recorte quase todo branco (imagem vazia ou sujeito minusculo).
+
+    `borda_clara` aceita qualquer imagem com borda clara, inclusive um PNG
+    branco vazio devolvido pelo provedor. Esse bruto viraria um sticker sem
+    sujeito visivel no palco. Exige tinta escura/colorida cobrindo ao menos
+    `fracao_minima` da imagem.
+    """
+    with Image.open(origem) as imagem:
+        img = imagem.convert("RGB")
+        w, h = img.size
+        pix = img.load()
+        nao_claros = 0
+        for y in range(h):
+            for x in range(w):
+                r, g, b = pix[x, y]
+                if not (
+                    min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
+                ):
+                    nao_claros += 1
+    return nao_claros < max(64, int(w * h * fracao_minima))
+
+
 def _abertura_metade_inferior(
     mascara: Image.Image, largura_px: int = ABERTURA_ESCORRIDO_PX,
 ) -> Image.Image:
@@ -1596,7 +1619,9 @@ def preparar_assets_plano_visual(
                     chamadas += 1
                     if not _tentar_asset(prompt, raw, item["aspect"]):
                         prompt = ""
-            if prompt and raw.is_file() and not borda_clara(raw):
+            if prompt and raw.is_file() and (
+                not borda_clara(raw) or _recorte_branco_defeituoso(raw)
+            ):
                 # A tentativa extra por borda nao clara continua valendo,
                 # limitada ao teto de 3 chamadas por recorte. O arquivo
                 # anterior fica no disco ate a gravacao atomica da nova
@@ -1633,10 +1658,14 @@ def preparar_assets_plano_visual(
                 # para o chamador nao cair no ffmpeg (que gera imagens pagas).
                 raise
             continue
-        if not raw.is_file() or not borda_clara(raw):
+        if (
+            not raw.is_file()
+            or not borda_clara(raw)
+            or _recorte_branco_defeituoso(raw)
+        ):
             raw.unlink(missing_ok=True)
-            print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
-                  "descartado", flush=True)
+            print(f"Aviso: recorte {aid} sem fundo branco ou branco defeituoso "
+                  "nem na segunda geração; descartado", flush=True)
             continue
         if reusou:
             n_reuso += 1
@@ -1721,6 +1750,9 @@ def preparar_assets_plano_visual(
     # O plano persistido so aponta para recortes que existem no disco.
     ids_validos = {item["id"] for item in validos}
     ids_ameaca_validos = [item["id"] for item in poses_ok]
+    ids_nao_ameaca_validos = [
+        item["id"] for item in validos if item.get("ameaca") is not True
+    ]
     ids_fecho_validos = [
         item["id"] for item in poses_ok if item.get("pose") in POSES_OBRIGATORIAS
     ] or ids_ameaca_validos
@@ -1744,15 +1776,21 @@ def preparar_assets_plano_visual(
         # nas demais, troca por outra pose da ameaca (ou candidato valido),
         # alternando a escala quando nenhum candidato evita colisao com vizinhos.
         eh_fecho = indice == len(batidas) - 1
-        alvo = (
-            ids_fecho_validos
-            if eh_fecho
-            else (
-                ids_ameaca_validos
-                if batida["recorte"] in descartadas_ameaca
-                else candidatos
-            )
-        )
+        if eh_fecho:
+            alvo = ids_fecho_validos
+        elif (
+            indice >= len(batidas) - 2
+            and batida["recorte"] not in descartadas_ameaca
+            and ids_nao_ameaca_validos
+        ):
+            # Acao final (batida imediatamente antes da revelacao): se o
+            # recorte de protagonista/objeto descartar, troca por outro
+            # recorte nao-ameaca em vez de deixar a criatura assumir a acao.
+            alvo = ids_nao_ameaca_validos
+        elif batida["recorte"] in descartadas_ameaca:
+            alvo = ids_ameaca_validos
+        else:
+            alvo = candidatos
         vizinhos = []
         if indice > 0:
             vizinhos.append(batidas[indice - 1])
@@ -2194,6 +2232,39 @@ def _exemplo_piloto() -> dict[str, Any]:
     return exemplo
 
 
+def _cenas_do_roteiro_para_prompt(roteiro: dict[str, Any]) -> list[dict[str, Any]]:
+    """Resumo das cenas para o prompt, preservando quem age e como e descrito.
+
+    O roteiro EN ja traz por cena as imagens pedidas, com `descricao` (acao),
+    `personagens` (elenco e aparencia) e `enquadramento`. O plano visual precisa
+    dessa informacao para escolher o recorte principal de cada batida: sem ela
+    o diretor so via a fala e colocava a ameaca no lugar do protagonista.
+    """
+    cenas: list[dict[str, Any]] = []
+    for indice, cena in enumerate(roteiro.get("cenas") or []):
+        if not isinstance(cena, dict):
+            cenas.append({"cena": indice + 1, "fala": ""})
+            continue
+        item: dict[str, Any] = {
+            "cena": indice + 1,
+            "fala": cena.get("fala", ""),
+        }
+        imagens = []
+        for imagem in cena.get("imagens") or []:
+            if not isinstance(imagem, dict):
+                continue
+            resumo: dict[str, Any] = {}
+            for campo in ("ancora", "descricao", "personagens", "enquadramento"):
+                if campo in imagem and imagem[campo] is not None:
+                    resumo[campo] = imagem[campo]
+            if resumo:
+                imagens.append(resumo)
+        if imagens:
+            item["imagens"] = imagens
+        cenas.append(item)
+    return cenas
+
+
 def gerar_plano_visual(
     roteiro: dict[str, Any],
     captions: list[dict[str, Any]],
@@ -2222,8 +2293,18 @@ def gerar_plano_visual(
         '"rotulos":["..."],"valor":"..."|123|null}|null,'
         '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}]}\n\n'
         "RULES:\n"
-        "- THE THREAT IS THE PROTAGONIST. The story is told by the threat's poses: the "
-        "cutouts of the threat carry the tale, not the supporting figures.\n"
+        "- THE HUMAN CHARACTERS DRIVE THE ACTION. The threat has 3-5 poses, but the human "
+        "characters named in the script perform the story's actions: whenever the narration "
+        "or a scene image (`descricao`/`personagens`) shows a human character acting, the "
+        "main cutout of that beat MUST be that human character. The threat may appear as a "
+        "support cutout or in its own scare beat, never as the main cutout replacing the "
+        "protagonist's action — especially the protagonist's FINAL action.\n"
+        "- Keep the revelation: the LAST beat of the LAST act always closes on the threat's "
+        "\"revelacao\" or \"close_rosto\" pose as the main cutout at `hero` scale, alone "
+        "(no `apoio`). Do not swap that reveal beat for a human cutout.\n"
+        "- Use each scene's `imagens` (descricao, personagens, enquadramento) to choose the "
+        "main character/action of every beat and to write the cutout prompts; keep every "
+        "named character's listed appearance consistent across cutouts.\n"
         "- `ameaca_descricao` is the FIXED description of the threat's look (appearance, "
         "colors, defining traits). The renderer automatically prepends it to every threat "
         "pose prompt to keep the images consistent, so write it as one reusable sentence "
@@ -2241,7 +2322,11 @@ def gerar_plano_visual(
         "feet and white space above the knees and between the legs. No skirt, solid black base or rectangular block.\n"
         "- 5 to 9 cutouts total; the threat poses take the place of supporting cutouts.\n"
         "- Each cutout is ONE story subject (character from the waist up, creature or key "
-        "object). No scenery in a cutout prompt.\n"
+        "object). No scenery in a cutout prompt. Never ask for white slabs, blank white "
+        "cards, white background blocks under/behind the figure or huge white garments that "
+        "blend into the white background: the cutter removes the pure white background, so "
+        "large white areas become defective cutouts. Keep a dark-inked silhouette and "
+        "outline; small off-white clothing details are fine inside dark contour lines.\n"
         "- `prompt_sujeito` describes ONLY the subject: who or what it is, pose, clothing, "
         "expression, one defining marking. NO art style, medium, background, frame, border, "
         "and never words like transparent or isolated: the renderer adds the illustration "
@@ -2284,10 +2369,7 @@ def gerar_plano_visual(
         "- keep the beat rhythm close to the example: most beats 1-3 s, never a stretch "
         "longer than 3 s without a visual event (cutout change, entry, title, card or stamp)."
     )
-    cenas = [
-        {"cena": i + 1, "fala": c.get("fala", "")}
-        for i, c in enumerate(roteiro.get("cenas") or [])
-    ]
+    cenas = _cenas_do_roteiro_para_prompt(roteiro)
     exemplo = _exemplo_piloto()
     exemplo_cenas = json.dumps(
         exemplo["cenas"], ensure_ascii=False, separators=(",", ":"),
@@ -2881,10 +2963,7 @@ def _montar_prompts_m4(
         "If a beat element would climb into y < 350, push it down; a title covered by art is a defect, not a style.\n"
     )
 
-    cenas_resumo = [
-        {"cena": i + 1, "fala": c.get("fala", "")}
-        for i, c in enumerate(roteiro.get("cenas") or [])
-    ]
+    cenas_resumo = _cenas_do_roteiro_para_prompt(roteiro)
     kit_resumo = _resumo_api_horror_kit(kit_code) or kit_code
     user_prompt = (
         f'Create `src/Episode.tsx` for this {total_frames / FPS:.2f}s ({total_frames} frames @ {FPS}fps) '
