@@ -1154,6 +1154,245 @@ def _mascara_do_alfa(origem: str | Path, tamanho: tuple[int, int]) -> Image.Imag
     return alfa.point(lambda v: 0 if v < 128 else v)
 
 
+def _inundar_fundo_das_bordas(
+    img: Image.Image,
+    claro: "collections.abc.Callable[[int, int], bool]",
+    *,
+    pular_inferior: set[int] | None = None,
+) -> bytearray:
+    """Marca (bytearray w*h) o claro conectado as bordas da imagem.
+
+    `pular_inferior` permite ignorar colunas da borda de baixo: usado para
+    preservar roupa clara cortada pela borda entre tracos escuros.
+    """
+    w, h = img.size
+    bg = bytearray(w * h)
+    q: collections.deque[tuple[int, int]] = collections.deque()
+
+    def _semear(x: int, y: int) -> None:
+        idx = y * w + x
+        if not bg[idx] and claro(x, y):
+            bg[idx] = 1
+            q.append((x, y))
+
+    for x in range(w):
+        _semear(x, 0)
+        if pular_inferior is None or x not in pular_inferior:
+            _semear(x, h - 1)
+    for y in range(h):
+        _semear(0, y)
+        _semear(w - 1, y)
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not bg[idx] and claro(nx, ny):
+                    bg[idx] = 1
+                    q.append((nx, ny))
+    return bg
+
+
+def _limitar_mascara_fundo_externo(img: Image.Image, mascara: Image.Image) -> Image.Image:
+    """Tira da mascara so o fundo quase puro conectado a borda externa.
+
+    O BiRefNet as vezes inventa uma saia/aba de fundo branco abaixo do sujeito.
+    O flood-fill aqui parte da borda do original e so alcanca pixeis quase
+    puros (perto de branco e sem matiz), bem mais restrito que o limiar do
+    fundo branco: roupas off-white/cinza e detalhes da gravura ficam intactos.
+    Roupa clara cortada pela borda inferior entre tracos escuros (sujeito
+    cortado) tambem nao recebe semente naquela borda e e preservada.
+    """
+    w, h = img.size
+    pix = img.load()
+
+    def _claro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 8
+
+    def _escuro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return (r + g + b) < 160 * 3
+
+    pular_inferior: set[int] = set()
+    if h > 1:
+        x = 0
+        while x < w:
+            if _escuro(x, h - 1):
+                x += 1
+                continue
+            inicio = x
+            while x < w and not _escuro(x, h - 1):
+                x += 1
+            # Corrida clara na borda inferior cercada por tracos escuros
+            # dos dois lados: e roupa/sujeito cortado, nao fundo externo.
+            if inicio > 0 and x < w:
+                for xx in range(inicio, x):
+                    if _claro(xx, h - 1):
+                        pular_inferior.add(xx)
+
+    bg = _inundar_fundo_das_bordas(img, _claro, pular_inferior=pular_inferior)
+
+    dados = bytearray(mascara.tobytes())
+    for idx, externo in enumerate(bg):
+        if externo:
+            dados[idx] = 0
+    return Image.frombytes("L", (w, h), bytes(dados))
+
+
+def _restaurar_claro_entre_contornos_verticais(
+    img: Image.Image, mascara: Image.Image,
+) -> Image.Image:
+    """Devolve ao sujeito claros que o alfa do BiRefNet deixou vazarem.
+
+    Em roupas off-white o BiRefNet as vezes abre buracos abertos para fora e
+    apaga partes claras entre os tracos escuros da gravura. Aqui um claro do
+    original (fora do fundo quase branco/neutro) so volta quando esta entre
+    dois contornos quase verticais persistentes com apoio do alfa: procura
+    pixeis escuros ancorados no alfa (dx <= 2), mede a persistencia vertical
+    numa janela e preenche, linha a linha, os claros perdidos entre contornos
+    consecutivos. Tons proximos ao fundo claro medido nas bordas (inclusive em
+    vaos fechados), vaos entre bracos e a saia branca inventada na Lina ficam
+    de fora pelo criterio de cor; mascara vazia nao e recuperada. O fechamento
+    de micro-vaos so vale para lacunas encostadas em pixel restaurado e que
+    nao sejam cor de fundo.
+    """
+    if mascara.getbbox() is None:
+        return mascara
+    w, h = img.size
+    pix = img.load()
+    dados_originais = mascara.tobytes()
+    suporte = bytearray(1 if v >= 128 else 0 for v in dados_originais)
+
+    def _escuro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return (r + g + b) < 160 * 3
+
+    # Fundo claro real medido nas bordas: tons proximos a ele nao sao roupa,
+    # mesmo quando um vao fechado os esconde da borda.
+    amostras: list[tuple[int, int, int]] = []
+    for x in range(w):
+        for y in (0, h - 1):
+            r, g, b, _ = pix[x, y]
+            if min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30:
+                amostras.append((r, g, b))
+    for y in range(h):
+        for x in (0, w - 1):
+            r, g, b, _ = pix[x, y]
+            if min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30:
+                amostras.append((r, g, b))
+    cor_fundo: tuple[int, int, int] | None = None
+    if amostras:
+        canais = [
+            sorted(a[canal] for a in amostras)[len(amostras) // 2]
+            for canal in range(3)
+        ]
+        cor_fundo = (canais[0], canais[1], canais[2])
+
+    def _fundo_claro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        if min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 3:
+            return True
+        if cor_fundo is not None:
+            dr = r - cor_fundo[0]
+            dg = g - cor_fundo[1]
+            db = b - cor_fundo[2]
+            if dr * dr + dg * dg + db * db <= 6 * 6:
+                return True
+        return False
+
+    def _claro_do_sujeito(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        if min(r, g, b) < 216 or (max(r, g, b) - min(r, g, b)) > 30:
+            return False
+        # Fundo quase branco e antialias neutro claro da borda nao sao
+        # roupa clara: o vestido off-white tem matiz perceptivel.
+        if (max(r, g, b) - min(r, g, b)) <= 8:
+            return False
+        return not _fundo_claro(x, y)
+
+    # Traco escuro com apoio do alfa por perto (mesma linha, +-2 px).
+    ancorado = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        for x in range(w):
+            if not _escuro(x, y):
+                continue
+            for xx in range(max(0, x - 2), min(w, x + 3)):
+                if suporte[base + xx]:
+                    ancorado[base + x] = 1
+                    break
+
+    # Projecao horizontal +-2 px para tolerar traco quase vertical serrilhado.
+    por_linha = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        for x in range(w):
+            for xx in range(max(0, x - 2), min(w, x + 3)):
+                if ancorado[base + xx]:
+                    por_linha[base + x] = 1
+                    break
+
+    prefixo = [0] * ((h + 1) * w)
+    for y in range(h):
+        base = y * w
+        base_atual = (y + 1) * w
+        for x in range(w):
+            prefixo[base_atual + x] = prefixo[base + x] + por_linha[base + x]
+
+    raio = max(8, min(24, min(w, h) // 24))
+    contorno = bytearray(w * h)
+    for y in range(h):
+        inicio = max(0, y - raio)
+        fim = min(h, y + raio + 1)
+        minimo = (fim - inicio) * 0.65
+        base = y * w
+        for x in range(w):
+            if not ancorado[base + x]:
+                continue
+            if prefixo[fim * w + x] - prefixo[inicio * w + x] >= minimo:
+                contorno[base + x] = 1
+
+    restaurado = bytearray(dados_originais)
+    restaurado_agora = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        esquerda: int | None = None
+        for x in range(w):
+            if not contorno[base + x]:
+                continue
+            if esquerda is not None:
+                for xx in range(esquerda + 1, x):
+                    if not suporte[base + xx] and _claro_do_sujeito(xx, y):
+                        restaurado[base + xx] = 255
+                        restaurado_agora[base + xx] = 1
+            esquerda = x
+    # Fecha micro-vaos horizontais (1-2 px) de antialias entre tracos ja
+    # opacos: sem isso a abertura da limpeza de alfa corta a roupa restaurada.
+    # So fecha lacuna encostada em pixel restaurado e nunca cobre fundo.
+    for y in range(h):
+        base = y * w
+        x = 0
+        while x < w:
+            if restaurado[base + x] >= 128:
+                x += 1
+                continue
+            inicio = x
+            while x < w and restaurado[base + x] < 128:
+                x += 1
+            if inicio > 0 and x < w and (x - inicio) <= 2:
+                encostado = (
+                    restaurado_agora[base + inicio - 1]
+                    or restaurado_agora[base + x]
+                )
+                if encostado and not any(
+                    _fundo_claro(xx, y) for xx in range(inicio, x)
+                ):
+                    for xx in range(inicio, x):
+                        restaurado[base + xx] = 255
+    return Image.frombytes("L", (w, h), bytes(restaurado))
+
+
 def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
     """Flood-fill nas bordas claras: mascara L com brancos internos preservados."""
     w, h = img.size
@@ -1163,30 +1402,7 @@ def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
         r, g, b, _ = pix[x, y]
         return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
 
-    bg = bytearray(w * h)
-    q: collections.deque[tuple[int, int]] = collections.deque()
-    for x in range(w):
-        if _claro(x, 0):
-            bg[x] = 1
-            q.append((x, 0))
-        if _claro(x, h - 1):
-            bg[(h - 1) * w + x] = 1
-            q.append((x, h - 1))
-    for y in range(h):
-        if _claro(0, y) and not bg[y * w]:
-            bg[y * w] = 1
-            q.append((0, y))
-        if _claro(w - 1, y) and not bg[y * w + (w - 1)]:
-            bg[y * w + (w - 1)] = 1
-            q.append((w - 1, y))
-    while q:
-        cx, cy = q.popleft()
-        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-            if 0 <= nx < w and 0 <= ny < h:
-                idx = ny * w + nx
-                if not bg[idx] and _claro(nx, ny):
-                    bg[idx] = 1
-                    q.append((nx, ny))
+    bg = _inundar_fundo_das_bordas(img, _claro)
 
     # Remove ilhas pequenas de poeira/respingo de tinta longe do sujeito principal
     # para nao virarem quadradinhos brancos flutuando apos o MaxFilter da borda.
@@ -1238,13 +1454,20 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
     w, h = img.size
     if mascara is not None:
         fg_mask = _mascara_do_alfa(mascara, (w, h))
+        fg_mask = _limitar_mascara_fundo_externo(img, fg_mask)
         if fg_mask.getbbox() is None:
-            # Mascara binarizada no limiar 128 saiu vazia: o chamador cai no
-            # flood-fill e apaga o cache -alfa.
+            # Mascara binarizada no limiar 128 (ou so fundo externo) saiu
+            # vazia: o chamador cai no flood-fill e apaga o cache -alfa.
             raise ValueError("mascara de alfa vazia no limiar da remocao de fundo")
+        # Corrige buracos abertos de roupa clara em mascaras com sujeito.
+        fg_mask = _restaurar_claro_entre_contornos_verticais(img, fg_mask)
     else:
         fg_mask = _mascara_fundo_branco(img)
     fg_mask = _limpar_mascara_alfa(fg_mask)
+    if fg_mask.getbbox() is None:
+        # Nada sobrou depois da limpeza (com ou sem mascara, inclusive no
+        # fallback): nunca gravar PNG transparente.
+        raise ValueError("mascara de alfa vazia apos a limpeza")
     if borda_px < 0:
         raise ValueError("borda_px deve ser não negativa")
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))

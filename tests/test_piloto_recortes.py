@@ -2176,7 +2176,7 @@ def test_retomada_nao_reusa_imagem_antiga_com_a_nota_da_substituta(tmp_path, mon
 
     def gerar(prompt, destino, aspect):
         cor = (38, 74, 206) if "no realistic adult proportions" in prompt \
-            else (255, 255, 255)
+            else (206, 38, 38)
         _imagem_de_teste(destino, cor)
         return True
 
