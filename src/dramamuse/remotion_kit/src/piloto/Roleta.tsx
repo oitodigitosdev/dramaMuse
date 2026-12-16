@@ -29,23 +29,172 @@ const ponto = (angulo: number, raio: number) => {
 
 const easeOut = Easing.out(Easing.cubic);
 
+// Símbolos gravados de terror folclórico: linhas entalhadas em SVG, sem emoji.
+// Cada criatura recebe o símbolo coerente com seu id/nome; o mesmo símbolo é
+// usado na roda e nunca destaca a sorteada antes de `revelar_em`.
+type Simbolo = "serpente" | "coruja" | "assobio" | "lagrima" | "cao" | "olho" | "pegada" | "peixe" | "ferradura" | "ciclope" | "cavaleiro" | "sigilo";
+
+const simboloDaCriatura = (id: string, nome: string): Simbolo => {
+  const chave = `${id} ${nome}`.toLowerCase();
+  const regras: [RegExp, Simbolo][] = [
+    [/cobra|serpent|boitat|snake|viper/, "serpente"],
+    [/lechuza|coruja|owl|bruxa|bird/, "coruja"],
+    [/silb|assobio|whistl/, "assobio"],
+    [/llorona|chor|tear|agua|lago|rio/, "lagrima"],
+    [/cadejo|cao|cão|cachorro|dog|hound/, "cao"],
+    [/iara|sereia|mermaid|peixe|fish/, "peixe"],
+    [/mula|ferradura|horseshoe/, "ferradura"],
+    [/mapinguari|ciclope|cyclops|bicho/, "ciclope"],
+    [/corupira|curupira|veado|deer|caçador|viajante|travel+er|wanderer/, "pegada"],
+    [/cavaleiro|headless|horseman|montado|sem.cabeca/, "cavaleiro"],
+    [/vigia|guardi|guardian|sentinela|watch/, "olho"],
+  ];
+  for (const [padrao, simbolo] of regras) {
+    if (padrao.test(chave)) return simbolo;
+  }
+  return "sigilo";
+};
+
+const tracosDoSimbolo: Record<Simbolo, React.ReactNode> = {
+  serpente: (
+    <>
+      <path d="M-18 19 C-2 16 17 22 17 10 C17 -3 -14 5 -14 -9 C-14 -18 -5 -21 4 -17 L12 -20 L21 -14 L13 -9 L5 -12 C-10 -17 -8 -6 3 -5 C28 -3 29 21 6 22 Z" />
+      <circle cx={12} cy={-15} r={1.4} />
+      <path d="M19 -13 L24 -11 L28 -12 M24 -11 L26 -8" />
+    </>
+  ),
+  coruja: (
+    <>
+      <circle cx={-10} cy={-4} r={5} />
+      <circle cx={10} cy={-4} r={5} />
+      <path d="M-10 -4 L-10 -4 M10 -4 L10 -4" strokeWidth={3} />
+      <path d="M0 2 L-4 8 L4 8 Z" />
+      <path d="M-22 -14 L-14 -8 M22 -14 L14 -8 M-20 10 L-10 16 M20 10 L10 16" />
+    </>
+  ),
+  assobio: (
+    <>
+      <path d="M-20 -6 L-6 -6 L10 8 L18 4 L18 14 L8 18 L-8 4 L-20 4 Z" />
+      <circle cx={-2} cy={2} r={2.5} />
+      <path d="M22 -14 C18 -10 18 -6 22 -2 M26 -18 C20 -12 20 -4 26 2" />
+    </>
+  ),
+  lagrima: (
+    <>
+      <path d="M0 -20 C10 -6 14 2 14 8 C14 16 8 20 0 20 C-8 20 -14 16 -14 8 C-14 2 -10 -6 0 -20 Z" />
+      <path d="M-6 8 C-6 12 -3 14 0 14" />
+      <path d="M-24 12 C-28 16 -28 20 -24 22 M24 12 C28 16 28 20 24 22" />
+    </>
+  ),
+  cao: (
+    <>
+      <path d="M-22 4 L-16 -10 L-8 -6 L-4 -16 L6 -12 L12 -18 L18 -6 L22 4 L14 12 L-14 12 Z" />
+      <circle cx={-6} cy={-2} r={2} />
+      <circle cx={6} cy={-2} r={2} />
+      <path d="M-2 4 L2 4 L0 8 Z M-8 18 L-8 22 M8 18 L8 22" />
+    </>
+  ),
+  olho: (
+    <>
+      <path d="M-24 0 C-14 -14 14 -14 24 0 C14 14 -14 14 -24 0 Z" />
+      <circle cx={0} cy={0} r={7} />
+      <path d="M0 -7 L0 7 M-7 0 L7 0" strokeWidth={2} />
+      <path d="M0 -22 L0 -18 M0 18 L0 22 M-20 -14 L-17 -11 M20 -14 L17 -11" />
+    </>
+  ),
+  pegada: (
+    <>
+      <path d="M0 4 C8 4 10 12 4 18 C0 22 -4 22 -6 16 C-8 10 -6 4 0 4 Z" />
+      <circle cx={-10} cy={-6} r={3.5} />
+      <circle cx={-3} cy={-12} r={3.5} />
+      <circle cx={5} cy={-12} r={3.5} />
+      <circle cx={12} cy={-6} r={3.5} />
+      <path d="M-18 10 L-14 12 M18 10 L14 12" />
+    </>
+  ),
+  peixe: (
+    <>
+      <path d="M-20 0 C-10 -12 8 -12 16 0 C8 12 -10 12 -20 0 Z" />
+      <path d="M16 0 L24 -8 L24 8 Z" />
+      <circle cx={-8} cy={-1} r={2} />
+      <path d="M-6 6 C-2 2 4 2 8 6 M-2 -8 C0 -4 4 -3 8 -4" />
+    </>
+  ),
+  ferradura: (
+    <>
+      <path d="M-14 18 C-22 4 -18 -16 0 -20 C18 -16 22 4 14 18" />
+      <path d="M-8 14 C-12 4 -10 -8 0 -11 C10 -8 12 4 8 14" />
+      <path d="M-15 4 L-10 4 M15 4 L10 4 M-13 12 L-8 10 M13 12 L8 10" />
+      <path d="M0 -26 C4 -22 2 -18 0 -15 C-2 -18 -4 -22 0 -26 Z" />
+    </>
+  ),
+  ciclope: (
+    <>
+      <circle cx={0} cy={-4} r={10} />
+      <circle cx={0} cy={-4} r={4} />
+      <path d="M-18 12 C-8 20 8 20 18 12 M-12 14 L-10 20 M-4 16 L-4 22 M4 16 L4 22 M12 14 L10 20" />
+      <path d="M-22 -10 L-16 -6 M22 -10 L16 -6" />
+    </>
+  ),
+  cavaleiro: (
+    <>
+      <path d="M-16 18 L-16 2 C-16 -4 -10 -8 -4 -8 L4 -8 C10 -8 16 -4 16 2 L16 18" />
+      <path d="M-10 18 L-10 6 L10 6 L10 18" />
+      <path d="M-22 -4 C-14 -12 14 -12 22 -4" />
+      <path d="M0 -14 L0 -24 M-6 -20 L6 -20" />
+    </>
+  ),
+  sigilo: (
+    <>
+      <path d="M0 -22 L20 14 L-20 14 Z" />
+      <path d="M0 14 L0 22 M-14 4 L14 4" />
+      <circle cx={0} cy={3} r={4} />
+      <path d="M-26 0 L-20 0 M26 0 L20 0" />
+    </>
+  ),
+};
+
+export const SimboloCriatura: React.FC<{
+  id: string;
+  nome: string;
+  x: number;
+  y: number;
+  cor: string;
+  escala?: number;
+}> = ({ id, nome, x, y, cor, escala = 1 }) => (
+  <g transform={`translate(${x} ${y}) scale(${escala})`}>
+    <g
+      fill="none"
+      stroke={cor}
+      strokeWidth={2.4}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      opacity={0.92}
+    >
+      {tracosDoSimbolo[simboloDaCriatura(id, nome)]}
+    </g>
+  </g>
+);
+
 export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({ roleta, episodio }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const t = frame / fps;
+  if (t < roleta.ini) return null;
   const cena = episodio.cenas.find((c) => t >= c.ini && t < c.fim);
   const total = Math.max(2, roleta.criaturas.length);
   const indice = Math.min(total - 1, Math.max(0, roleta.indice));
   const base = (indice / total) * 360;
   const alvo = VOLTAS * 360 + ((360 - base) % 360 + 360) % 360;
-  const inicioGiro = 0.3;
+  const inicioGiro = roleta.ini + 0.24;
+  const anguloInicial = 180 / total;
   const fimGiro = Math.max(inicioGiro + 0.5, roleta.revelar_em);
-  const giro = interpolate(t, [inicioGiro, fimGiro], [0, alvo], {
+  const giro = interpolate(t, [inicioGiro, fimGiro], [anguloInicial, alvo], {
     ...clamp,
     easing: easeOut,
   });
   // Velocidade angular em graus por frame: desfoca a roda no giro rápido.
-  const giroAnterior = interpolate(Math.max(0, t - 1 / fps), [inicioGiro, fimGiro], [0, alvo], {
+  const giroAnterior = interpolate(Math.max(0, t - 1 / fps), [inicioGiro, fimGiro], [anguloInicial, alvo], {
     ...clamp,
     easing: easeOut,
   });
@@ -81,7 +230,7 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
 
   const titulo = (roleta.pergunta.split(/[.!]\s+/).pop() || roleta.pergunta).toUpperCase();
   const fonteTitulo = titulo.length > 26 ? 58 : titulo.length > 18 ? 70 : 82;
-  const fadeTitulo = interpolate(t, [0, 0.3], [0.9, 1], clamp);
+  const fadeTitulo = interpolate(t, [roleta.ini, roleta.ini + 0.3], [0.9, 1], clamp);
 
   // Rótulos: largura pela corda entre setores, então nomes vizinhos nunca se
   // encostam; caem sempre dentro da tela e nunca sobem por cima do título.
@@ -179,16 +328,19 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
                 />
               );
             })}
-            {roleta.criaturas.map((_, i) => {
+            {roleta.criaturas.map((criatura, i) => {
               const a = (i / total) * 360;
-              const p = ponto(a, RAIO - 58);
+              const p = ponto(a, RAIO - 104);
+              const marcada = i === indice && t >= roleta.revelar_em;
               return (
-                <circle
-                  key={i}
-                  cx={p.x}
-                  cy={p.y}
-                  r={10}
-                  fill={i === indice ? roleta.cor : "rgba(255,255,255,0.45)"}
+                <SimboloCriatura
+                  key={criatura.id}
+                  id={criatura.id}
+                  nome={criatura.nome}
+                  x={p.x}
+                  y={p.y}
+                  cor={marcada ? roleta.cor : "#f6deb0"}
+                  escala={Math.min(2.5, 5 * Math.sin(Math.PI / total))}
                 />
               );
             })}
@@ -214,7 +366,8 @@ export const Roleta: React.FC<{ roleta: RoletaCfg; episodio: PilotoProps }> = ({
         {roleta.criaturas.map((criatura, i) => {
           const angulo = (i / total) * 360 + giro;
           const p = ponto(angulo, RAIO_ROTULO);
-          const ativa = i === indice && t > roleta.revelar_em - 0.45;
+          // A sorteada nunca é destacada antes de `revelar_em`.
+          const ativa = i === indice && t >= roleta.revelar_em;
           const left = Math.min(
             W - MARGEM - larguraRotulo,
             Math.max(MARGEM, p.x - larguraRotulo / 2),

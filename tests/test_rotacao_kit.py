@@ -127,7 +127,7 @@ def test_direcao_anexa_resposta_original_antes_da_correcao(tmp_path, monkeypatch
         "criatura": {"nome": "Criatura", "origem": "Folklore", "ameaca": 4,
                      "linhas": ["a", "b", "c"], "sujeito_imagem": "Criatura"},
         "regra": "Never whistle at night", "pergunta": "Will you survive?",
-        "fundo_sujeito": "Forest",
+        "fundos": ["Forest", "Door", "Moonlit road"], "fundo_por_fala": [0, 1, 2, 1, 0],
     }
     respostas = iter(["texto inválido", json.dumps(arte)])
     vistas = []

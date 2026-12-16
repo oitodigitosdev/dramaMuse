@@ -172,10 +172,13 @@ def _metricas(narracao: dict, props: dict, assets) -> dict:
         geradas = int(assets.get("geradas") or 0)
     else:
         geradas = len(assets or [])
+    imagens = props["imagens"] if isinstance(props.get("imagens"), dict) else {}
+    fundos = imagens.get("fundos") or ([imagens["fundo"]] if imagens.get("fundo") else [])
     return {
         "cenas": len(props.get("cenas") or []),
         "palavras": len(props.get("palavras") or []),
         "silhuetas": len(props.get("silhuetas") or []),
+        "fundos": len(fundos),
         "duracao_s": round(float(narracao.get("duracao_s") or 0.0), 3),
         "provedor_tts": narracao.get("provedor_tts"),
         "voz_tts": narracao.get("voz_tts"),

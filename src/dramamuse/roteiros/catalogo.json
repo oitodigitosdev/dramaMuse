@@ -19,7 +19,7 @@
     "duracao_s": [55, 75],
     "videos_compativeis": ["dossie", "ficha", "atlas", "roleta"],
     "batidas": [
-      "gancho 0-3s com a criatura na tela: would_you = Would you survive this? One of the monsters has escaped: the X of [lugar] / atlas = In [pais], if you hear [sinal]...",
+      "gancho 0-3s com pista fisica concreta ligada a criatura nomeada, sem corpo visivel, e mostrar a criatura so apos sua apresentacao falada: would_you = Would you survive this? One of the monsters has escaped: the X of [lugar] / atlas = In [pais], if you hear [sinal]...",
       "aparencia em 2-3 tracos concretos e onde vive",
       "como caca: 1 detalhe sensorial e o sinal de que esta perto; se couber, imita alguem de confianca",
       "regra de sobrevivencia com protecao ritual: If you hear X, do Y. Never Z.",
@@ -44,7 +44,7 @@
     "duracao_s": [90, 100],
     "videos_compativeis": ["dossie", "animado"],
     "batidas": [
-      "gancho 0-3s: 5 Brazilian legends that... com mosaico das criaturas no frame 0",
+      "gancho 0-3s: 5 Brazilian legends that... com pista fisica concreta ligada a criatura nomeada no frame 0, mostrando cada criatura so apos sua apresentacao falada no card",
       "5 cards de 15-18s em ordem crescente de medo: nome e lugar, 1 traco visual, detalhe mortal, regra de protecao",
       "ultimo card e o mais forte",
       "fecho: Which one would you not survive?"
@@ -63,7 +63,7 @@
     "duracao_s": [85, 100],
     "videos_compativeis": ["dossie", "animado"],
     "batidas": [
-      "X vs Y. Who wins? com as duas criaturas no frame 0 (de preferencia brasileira vs famosa de fora)",
+      "X vs Y. Who wins? com pista fisica concreta ligada a um dos lutadores nomeados no frame 0, sem corpo visivel (de preferencia brasileira vs famosa de fora), mostrando cada criatura so apos sua apresentacao falada no proprio round",
       "round 1 X: poder, como caca, fraqueza tradicional",
       "round 2 Y: as mesmas tres batidas",
       "choque em 3 batidas de acao explorando as fraquezas",
@@ -82,7 +82,7 @@
     "duracao_s": [130, 179],
     "videos_compativeis": ["animado"],
     "batidas": [
-      "0-5s: criatura visivel + In [lugar], [quem] learn(s) one rule: [regra]",
+      "0-5s: pista fisica concreta ligada a criatura nomeada, sem corpo visivel, + In [lugar], [quem] learn(s) one rule: [regra], mostrando a criatura so apos sua apresentacao falada",
       "lore 5-30s: 2-3 tracos, o que faz, protecao tradicional",
       "encontro 30s-2:30: regra quebrada, perigo imita voz conhecida, adulto protege com o ritual",
       "fuga 2:30-2:50: protecao funciona por pouco, sinal fisico",

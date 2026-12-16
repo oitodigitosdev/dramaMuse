@@ -139,27 +139,6 @@ const srcDaCamada = (camada: Camada, tempo: number): string => {
   return ativo;
 };
 
-const Sombra: React.FC<{ larguraPx: number; alturaPx: number; forte?: boolean }> = ({
-  larguraPx,
-  alturaPx,
-  forte = false,
-}) => (
-  <div
-    style={{
-      position: "absolute",
-      left: "50%",
-      top: "100%",
-      width: larguraPx * (forte ? 0.8 : 0.7),
-      height: Math.max(6, alturaPx * (forte ? 0.075 : 0.06)),
-      transform: "translate(-50%, -50%)",
-      borderRadius: "50%",
-      background: forte ? "rgba(0,0,0,0.66)" : "rgba(0,0,0,0.45)",
-      filter: `blur(${forte ? 12 : 18}px)`,
-      pointerEvents: "none",
-    }}
-  />
-);
-
 /** Reflexo no asfalto molhado: a figura espelhada, pálida e desfocada. */
 const Reflexo: React.FC<{
   src: string;
@@ -419,34 +398,12 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
           maskImage: mascaraRosto,
         }}
       >
-        {camada.chao && !camada.deitado ? (
-          <Sombra larguraPx={larguraPx} alturaPx={alturaPx} forte={cena.reflexo_chao} />
-        ) : null}
         {cena.reflexo_chao && camada.chao && !camada.deitado && !camada.silhueta ? (
           <Reflexo
             src={srcCamada}
             larguraPx={larguraPx}
             alturaPx={alturaPx}
             espelhar={!!camada.espelhar}
-          />
-        ) : null}
-        {sobreEscuro ? (
-          // Sombra projetada suave: cópia escurecida, deslocada e com blur,
-          // para a caveira não parecer um adesivo colado no fundo.
-          <Img
-            src={staticFile(srcCamada)}
-            style={{
-              position: "absolute",
-              inset: 0,
-              width: "100%",
-              height: "100%",
-              objectFit: "contain",
-              objectPosition: "50% 100%",
-              filter: "brightness(0) blur(26px)",
-              opacity: 0.55,
-              transform: "translate(3%, 5%) scale(1.02)",
-              pointerEvents: "none",
-            }}
           />
         ) : null}
         <Img
@@ -514,9 +471,6 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
               pointerEvents: "none",
             }}
           />
-        ) : null}
-        {m.chao !== false ? (
-          <Sombra larguraPx={larguraPx} alturaPx={alturaPx} forte={cena.reflexo_chao} />
         ) : null}
         {cena.reflexo_chao && m.chao !== false ? (
           <Reflexo
@@ -750,7 +704,6 @@ export const Cena: React.FC<CenaProps> = ({ cena, estilo, palavras, abertura = f
           <Img src={staticFile(pista.src)} style={{
             width: "66%", height: "48%", objectFit: "contain",
             transform: `perspective(1800px) rotateX(16deg) rotate(-9deg) scale(${0.95 + 0.08 * progresso})`,
-            filter: "drop-shadow(0 14px 18px rgba(0,0,0,0.48))",
           }} />
         </AbsoluteFill>
       ) : null}

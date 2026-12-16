@@ -2114,8 +2114,8 @@ def test_invariante_cortes_dos_trechos_bate_com_o_esperado_a_mao():
         (240, "batida"),  # 924 -> 848: corte seco, nao FLIP
         (324, "espelho"),
         (420, "batida"),
-        (432, "punch"),
-        (540, "lado"),
+        (444, "punch"),
+        (552, "lado"),
     ]
     assert _cortes_do_plano(volta_reenquadro, 600, captions) == esperado_volta
 
@@ -2142,7 +2142,7 @@ def test_invariante_cortes_dos_trechos_bate_com_o_esperado_a_mao():
         {"id": "t", "kind": "cutout", "file": "assets/t.png", "w": 512, "h": 640},
     ]
     esperado_revelacao = [
-        (108, "punch"),
+        (96, "punch"),
         (120, "batida"),  # p -> t: troca real de recorte
     ]
     assert _cortes_do_plano(
@@ -2396,7 +2396,8 @@ def test_batida_que_volta_a_caixa_base_depois_de_reenquadro_e_corte():
     # O ultimo trecho exibido antes do quadro 240 e o reenquadro de ~924 px.
     indice_base = next(
         i for i, bloco in enumerate(blocos)
-        if "reframe={true}" not in bloco and _campos_cutout(bloco)["width"] < 900
+        if "reframe={true}" not in bloco
+        and _campos_cutout(bloco)["width"] < 900
     )
     assert round(larguras[indice_base - 1]) == 924
     assert larguras[indice_base] == 848

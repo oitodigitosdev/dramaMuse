@@ -1457,3 +1457,16 @@ def test_autorizacao_integrada_dos_cinco_renderers_intercalados(
         dados = auto_agendar.ler_liberacoes(str(out))
         for outro in renderers:
             assert auto_agendar._seguidas_de(dados, outro) == esperados[outro]
+
+
+@pytest.mark.parametrize("renderer", ["remotion_t2", "remotion_t5"])
+def test_qa_visual_inconclusivo_exige_revisao_apos_liberacoes(tmp_path, monkeypatch, renderer):
+    from dramamuse import auto_agendar as agenda
+
+    monkeypatch.setattr(agenda, "_seguidas_de", lambda *_: 3)
+    monkeypatch.setattr(agenda, "minimo_liberacoes", lambda: 3)
+    for aprovado in (False, True):
+        (tmp_path / "manifesto.json").write_text(json.dumps({
+            "renderer": renderer, "metricas": {"estilo_aprovado": aprovado}}))
+        espera = agenda._estado_espera(str(tmp_path), str(tmp_path))
+        assert espera == (None if aprovado else ("revisao_visual", 3, 3))

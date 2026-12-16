@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import inspect
 import itertools
 import json
 import math
@@ -130,6 +131,9 @@ AMBIENTES_ARQUIVOS = {
     "vento": "wind_0.mp3",
 }
 LICENCA_PIXABAY = "Pixabay Content License"
+# Extensões de áudio aceitas na pasta licenciada (o template cita os MP3
+# originais, mas o acervo processado também traz WAV com o nome lógico).
+EXTENSOES_AUDIO = (".mp3", ".wav", ".m4a", ".ogg", ".flac")
 
 
 # -- biblioteca de assets (opcional: só entra quando a raiz existe) -----------
@@ -352,7 +356,7 @@ INSERCOES_VALIDAS = ("ficha", "bilhete")
 # T5 Roleta: abertura que sorteia a criatura da noite e revela antes do relato.
 ROLETA_ARQUIVO = "roleta.json"
 ROLETA_COR_PADRAO = "#e8b64c"
-ROLETA_REVELACAO_S = 2.2      # cartão da criatura depois do sorteio
+ROLETA_REVELACAO_S = 1.0      # cartão da criatura depois do sorteio
 # A abertura do T5 (sorteio + cartão) nunca passa disto: o relato começa logo.
 ROLETA_ABERTURA_MAX_S = 3.0
 ROLETA_MIN_CRIATURAS = 2
@@ -398,33 +402,43 @@ PREFIXO_FUNDO = (
     "no letters, vertical 9:16"
 )
 PREFIXO_RECORTE = (
-    "single isolated cartoon character on pure white background, in the same "
-    "art style as the series mascot: big head about one third of body height, "
-    "thick uniform black outline, flat colors with one shade, rounded shapes, "
-    "big expressive eyes, no text, no shadow on background"
+    "single isolated character on pure white background, 2D graphic illustration "
+    "in a teen suspense style, thick uniform black outline and cel shading like "
+    "the series boy mascot, flat fill colors, strict coherent anatomy with "
+    "natural proportions and correct number of limbs and arms, no oversized "
+    "head, no cute baby proportions, no text, no shadows, no cast shadow, no "
+    "base, no ground"
 )
 PREFIXO_RECORTE_MONSTRO = (
-    "single isolated creature on pure white background, dark children's cartoon "
-    "style with the same thick uniform black outline as the channel mascot, flat "
-    "fill colors with one soft shadow shape, rounded simple shapes and big "
-    "expressive eyes, keeps the horror terror mood and looks creepy and "
-    "menacing, but drawn in the same visual language as the cartoon mascot, no "
-    "text, no shadow on background"
+    "single isolated monster on pure white background, 2D graphic illustration "
+    "in a teen suspense style, menacing and terrifying horror creature, same "
+    "thick uniform black outline and cel shading as the series boy mascot, flat "
+    "fill colors, strict coherent anatomy with natural proportions and correct "
+    "limbs and arms, no anthropomorphic object features, no cute or baby "
+    "proportions, keeps the terror mood, no text, no shadows, no cast shadow, "
+    "no base, no ground"
 )
 PREFIXO_RECORTE_OBJETO = (
-    "single isolated object on pure white background, flat 2D cartoon with thick "
-    "uniform black outline and flat fill colors with one soft shadow shape, "
-    "rounded simple shapes, same visual language as the channel mascot, no text, "
-    "no shadow on background"
+    "single isolated object on pure white background, 2D graphic illustration in "
+    "a teen suspense style, ordinary object not anthropomorphized, no face, no "
+    "eyes, no arms, no legs, flat fill colors, thick uniform black outline and "
+    "cel shading like the series boy mascot, no text, no shadows, no cast "
+    "shadow, no base, no ground"
 )
 PREFIXO_RECORTE_ANIMAL = (
-    "one isolated animal, full body in side view on pure white background, "
-    "natural animal proportions, flat 2D cartoon, thick black outline, "
-    "flat colors with one shade, no shadow on background"
+    "one isolated animal, full body in side view on pure white background, 2D "
+    "graphic illustration in a teen suspense style, natural animal anatomy and "
+    "proportions, flat fill colors with cel shading, thick uniform black "
+    "outline like the series boy mascot, no text, no shadows, no cast shadow, "
+    "no base, no ground"
 )
 NEGATIVO = "fully clothed, no nudity, no text, no letters"
+NEGATIVO_RECORTE = (
+    "no shadows of any kind, no cast shadow, no drop shadow, no base, no ground, "
+    "no floor"
+)
 # QA de estilo dos recortes novos contra o mascote (juiz de visão barato).
-PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro")
+PAPEIS_QA_ESTILO = ("personagem", "animal", "monstro", "objeto")
 NOTA_MINIMA_ESTILO = 7.0
 TETO_QA_ESTILO = 12
 ESTADO_JUIZ_NOME = "qa_estilo.json"
@@ -435,19 +449,21 @@ ESTADO_JUIZ_NOME = "qa_estilo.json"
 CUSTO_IMAGEM_ESTIMADO_USD = 0.0008
 MASCOTE_REFERENCIA = "parado_curioso"
 REFORCO_ESTILO = (
-    "keep the series art style: big head about one third of body height, thick "
-    "uniform black outline, flat colors with one shade, rounded shapes, big "
-    "expressive eyes; no realistic adult proportions and no thin outlines"
+    "keep the series 2D graphic teen suspense style: thick uniform black outline, "
+    "cel shading with flat fill colors, strict coherent anatomy, natural "
+    "proportions and correct arms; no realistic adult proportions, no oversized "
+    "head, no thin outlines, no shadows, no base, no ground"
 )
 REFORCO_ESTILO_MONSTRO = (
-    "keep the creature terrifying but drawn with the mascot's thick uniform black "
-    "outline, flat fill colors with one soft shadow shape and rounded simple "
-    "shapes; no realistic rendering and no thin outlines"
+    "keep the creature menacing and terrifying, never cute, with the mascot's "
+    "thick uniform black outline, cel shading and flat fill colors, strict "
+    "coherent anatomy and correct arms; no anthropomorphic object features, no "
+    "realistic rendering, no thin outlines, no shadows, no base, no ground"
 )
 REFORCO_ESTILO_OBJETO = (
-    "keep the mascot's thick uniform black outline, flat fill colors with one "
-    "soft shadow shape and rounded simple shapes; no realistic rendering and no "
-    "thin outlines"
+    "keep the mascot's thick uniform black outline, cel shading and flat fill "
+    "colors, ordinary object not anthropomorphized with no face, eyes or limbs; "
+    "no realistic rendering, no thin outlines, no shadows, no base, no ground"
 )
 
 
@@ -674,9 +690,11 @@ def validar_roteiro(roteiro: dict) -> None:
             if camada.get("z") is not None:
                 _exigir(_numero(camada["z"]),
                         f"cena {cid}: `z` não numérico em {aid!r}")
-            for chave in ("aparece_na_palavra", "sai_na_palavra"):
-                _validar_palavra(cid, cena["fala"], f"camada {chave}", camada.get(chave),
-                                 camada.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "camada aparece_na_palavra",
+                             camada.get("aparece_na_palavra"), camada.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "camada sai_na_palavra",
+                             camada.get("sai_na_palavra"),
+                             camada.get("sai_ocorrencia", 1))
 
         mascote = cena.get("mascote")
         if mascote is not None:
@@ -692,9 +710,11 @@ def validar_roteiro(roteiro: dict) -> None:
                         f"cena {cid}: entrada inválida no mascote")
             if mascote.get("z") is not None:
                 _exigir(_numero(mascote["z"]), f"cena {cid}: `z` não numérico no mascote")
-            for chave in ("aparece_na_palavra", "sai_na_palavra"):
-                _validar_palavra(cid, cena["fala"], f"mascote {chave}",
-                                 mascote.get(chave), mascote.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "mascote aparece_na_palavra",
+                             mascote.get("aparece_na_palavra"), mascote.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "mascote sai_na_palavra",
+                             mascote.get("sai_na_palavra"),
+                             mascote.get("sai_ocorrencia", 1))
 
         camera = cena.get("camera")
         _exigir(isinstance(camera, dict), f"cena {cid}: `camera` ausente")
@@ -761,9 +781,12 @@ def validar_roteiro(roteiro: dict) -> None:
             if insercao.get("largura") is not None:
                 _exigir(_numero(insercao["largura"]) and 0 < insercao["largura"] <= 1,
                         f"cena {cid}: `largura` da inserção inválida")
-            for chave in ("aparece_na_palavra", "sai_na_palavra"):
-                _validar_palavra(cid, cena["fala"], f"inserção {chave}",
-                                 insercao.get(chave), insercao.get("ocorrencia"))
+            _validar_palavra(cid, cena["fala"], "inserção aparece_na_palavra",
+                             insercao.get("aparece_na_palavra"),
+                             insercao.get("ocorrencia"))
+            sai_occ = insercao.get("sai_ocorrencia", 1)
+            _validar_palavra(cid, cena["fala"], "inserção sai_na_palavra",
+                             insercao.get("sai_na_palavra"), sai_occ)
             linhas_palavra = insercao.get("linhas_na_palavra")
             if linhas_palavra is not None:
                 _exigir(isinstance(linhas_palavra, list)
@@ -921,15 +944,116 @@ def roteiro_e_minimo(roteiro: dict) -> bool:
     )
 
 
-def _nomes_do_asset(asset: dict, config: dict) -> set[str]:
-    """Nomes normalizados; pronomes só valem para o monstro."""
+# Pronomes e termos genéricos nunca nomeiam a criatura: uma menção a "it",
+# "voice", "snake" ou "Fire" (sozinho) não é a primeira menção narrada dela.
+_PRONOMES_PADRAO = frozenset({
+    "he", "him", "his", "himself", "she", "her", "hers", "herself",
+    "they", "them", "their", "theirs", "themselves", "it", "its", "itself",
+})
+_TERMOS_GENERICOS_CRIATURA = frozenset({
+    "a", "an", "the", "this", "that", "these", "those", "something",
+    "anything", "someone", "somebody", "everyone", "everybody", "nobody",
+    "thing", "things", "creature", "creatures", "monster", "monsters",
+    "beast", "beasts", "entity", "entities", "being", "beings", "figure",
+    "figures", "shadow", "shadows", "silhouette", "silhouettes", "shape",
+    "shapes", "presence", "form", "forms", "voice", "voices", "sound",
+    "sounds", "noise", "noises", "whisper", "whispers", "hum", "song",
+    "thread", "threads", "hair", "hairs", "coil", "coils", "tail", "tails",
+    "snake", "snakes", "serpent", "serpents", "fire", "fires", "flame",
+    "flames", "smoke", "mist", "spark", "sparks", "ember", "embers",
+    "light", "lights", "glow", "eye", "eyes", "teeth", "claw", "claws",
+    "animal", "animals", "bird", "birds", "owl", "owls", "horse", "horses",
+    "dog", "dogs", "cat", "cats", "mule", "mules", "mula", "mulas", "rider",
+    "riders", "witch", "witches", "bruja", "brujas", "brujo", "brujos",
+    "ghost", "ghosts", "spirit", "spirits", "phantom", "phantoms",
+    "apparition", "apparitions", "demon", "demons", "devil", "devils",
+    "man", "men", "woman", "women", "child", "children", "boy", "boys",
+    "girl", "girls", "person", "people", "human", "humans", "stranger",
+    "strangers", "traveler", "travellers", "travelers", "villain",
+    "villains", "enemy", "enemies", "threat", "threats", "danger",
+    "monstro", "monstros", "criatura", "criaturas", "coisa", "coisas",
+    "voz", "vozes", "sombra", "sombras", "vulto", "vultos", "forma",
+    "formas", "figura", "figuras", "bicho", "bichos", "bicha", "cobra",
+    "cobras", "fogo", "chama", "chamas", "fio", "fios", "cabelo", "cabelos",
+    "cavalo", "cavalos", "cavaleiro", "cavaleiros", "bruxa", "bruxas",
+    "fantasma", "fantasmas", "espirito", "espiritos", "espírito",
+    "espíritos", "assombracao", "assombração", "homem", "homens", "mulher",
+    "mulheres", "menino", "meninos", "menina", "meninas", "pessoa",
+    "pessoas", "gente", "ser", "entes", "dark", "black", "white", "pale",
+    "tall", "thin", "old", "young", "little", "big", "giant", "huge",
+    "dead", "evil", "scary", "creepy", "unknown", "mysterious",
+})
+_DETERMINANTES_NOME = frozenset({
+    "the", "a", "an", "o", "os", "as", "um", "uma", "uns", "umas",
+})
+
+
+def _pronomes_do_config(config: dict) -> set[str]:
+    config = config or {}
     pronomes = {_normalizar_palavra(p) for p in config.get("pronomes") or []}
+    return pronomes | set(_PRONOMES_PADRAO)
+
+
+def _tokens_do_nome(nome: str) -> list[str]:
+    return [t for t in re.findall(r"[^\W_]+", str(nome).casefold()) if t]
+
+
+def _token_eh_pronombre(token: str, pronomes: set[str]) -> bool:
+    if token in pronomes:
+        return True
+    if token.endswith("s") and token[:-1] in pronomes:
+        return True
+    return False
+
+
+def _nome_tem_pronombre(nome: str, pronomes: set[str]) -> bool:
+    tokens = _tokens_do_nome(nome)
+    return any(_token_eh_pronombre(t, pronomes) for t in tokens)
+
+
+def _nome_especifico_de_criatura(nome: str, pronomes: set[str]) -> bool:
+    """True quando o nome identifica a criatura, não um pronome/termo genérico."""
+    tokens = _tokens_do_nome(nome)
+    if not tokens:
+        return False
+    if any(_token_eh_pronombre(t, pronomes) for t in tokens):
+        return False
+    if len(tokens) == 1:
+        return tokens[0] not in _TERMOS_GENERICOS_CRIATURA
+    if (tokens[0] in _DETERMINANTES_NOME
+            and all(t in _TERMOS_GENERICOS_CRIATURA or t in _DETERMINANTES_NOME
+                    for t in tokens[1:])):
+        brutos = [p for p in re.split(r"\s+", str(nome).strip()) if p]
+        # "The Fire Snake" continua sendo o nome próprio; "The Creature" não.
+        if len(tokens) < 3 or not all(p[:1].isupper() for p in brutos):
+            return False
+    if all(t in _TERMOS_GENERICOS_CRIATURA or t in _DETERMINANTES_NOME
+           for t in tokens):
+        # Ex.: "Dark Figure" (genérico) x "Fire Snake" (nome próprio em título).
+        brutos = [p for p in re.split(r"\s+", str(nome).strip()) if p]
+        capitalizado = (len(brutos) >= 2
+                        and all(p[:1].isupper() for p in brutos)
+                        and (brutos[0].casefold() not in _DETERMINANTES_NOME
+                             or len(brutos) >= 3))
+        if not capitalizado:
+            return False
+    return True
+
+
+def _nomes_do_asset(asset: dict, config: dict) -> set[str]:
+    """Nomes normalizados; para o monstro só nomes específicos (sem pronome/genérico)."""
+    pronomes = _pronomes_do_config(config)
     nomes = set()
     for nome in asset.get("nomes") or []:
+        if not isinstance(nome, str):
+            continue
         normalizado = _normalizar_palavra(nome)
         if not normalizado:
             continue
-        if normalizado in pronomes and asset.get("papel") != "monstro":
+        if asset.get("papel") == "monstro":
+            if not _nome_especifico_de_criatura(nome, pronomes):
+                continue
+        elif normalizado in pronomes or _nome_tem_pronombre(nome, pronomes):
             continue
         nomes.add(normalizado)
     return nomes
@@ -946,13 +1070,15 @@ def _texto_tem_id(texto: str, asset: dict) -> bool:
 
 def _nome_proprio(asset: dict, config: dict) -> str | None:
     """Nome próprio da lista `nomes` (não pronome, não palavra minúscula)."""
-    pronomes = {_normalizar_palavra(p) for p in config.get("pronomes") or []}
+    pronomes = _pronomes_do_config(config)
     for nome in asset.get("nomes") or []:
         if not isinstance(nome, str):
             continue
         nome = nome.strip()
         normalizado = _normalizar_palavra(nome)
-        if not normalizado or normalizado in pronomes:
+        if not normalizado or _nome_tem_pronombre(nome, pronomes):
+            continue
+        if not _nome_especifico_de_criatura(nome, pronomes):
             continue
         if nome[:1].isupper() and not _texto_tem_id(nome, asset):
             return nome
@@ -966,9 +1092,12 @@ def _nome_de_exibicao(asset: dict, config: dict) -> str | None:
     pronome nem uma palavra genérica como "horse"). Sem nome confiável, devolve
     None e quem chama decide não mostrar a ficha.
     """
+    pronomes = _pronomes_do_config(config)
     ficha = asset.get("ficha") or {}
     titulo = ficha.get("titulo")
-    if isinstance(titulo, str) and titulo.strip() and not _texto_tem_id(titulo, asset):
+    if (isinstance(titulo, str) and titulo.strip()
+            and not _texto_tem_id(titulo, asset)
+            and _nome_especifico_de_criatura(titulo, pronomes)):
         return titulo.strip()
     return _nome_proprio(asset, config)
 
@@ -994,13 +1123,62 @@ def _forma_casa(token: str, nomes: set[str]) -> bool:
     return False
 
 
-def _primeira_mencao(fala: str, nomes: set[str]) -> str | None:
+def _primeira_mencao_detalhe(fala: str, nomes: set[str]) -> tuple[str, int, int] | None:
+    """(token da fala, ocorrência, índice) da primeira menção aos nomes.
+
+    Aceita nome de uma palavra (plural/possessivo simples) e nome composto
+    ("Borrowed Voice", "Headless Horseman", "Mula Sem Cabeça").
+    """
     if not nomes:
         return None
-    for token in fala.split():
-        if _forma_casa(token, nomes):
-            return token
-    return None
+    nomes = {_normalizar_palavra(n) for n in nomes if _normalizar_palavra(n)}
+    if not nomes:
+        return None
+    tokens = fala.split()
+    normalizados = [_normalizar_palavra(t) for t in tokens]
+    simples = {n for n in nomes if " " not in n.strip()}
+    melhor: tuple[int, int, int] | None = None  # (indice, ocorrencia, tamanho)
+    if simples:
+        for i, token in enumerate(tokens):
+            if _forma_casa(token, simples):
+                alvo = normalizados[i]
+                occ = sum(1 for k in range(i + 1) if normalizados[k] == alvo)
+                melhor = (i, occ, 1)
+                break
+    for nome in nomes:
+        partes = [p for p in nome.split() if p]
+        if len(partes) < 2:
+            continue
+        tam = len(partes)
+        for i in range(0, len(tokens) - tam + 1):
+            ok = True
+            for k, alvo in enumerate(partes):
+                if k == tam - 1:
+                    if not (normalizados[i + k] == alvo
+                            or _forma_casa(tokens[i + k], {alvo})):
+                        ok = False
+                        break
+                elif normalizados[i + k] != alvo:
+                    ok = False
+                    break
+            if not ok:
+                continue
+            alvo_tok = normalizados[i]
+            occ = sum(1 for k in range(i + 1) if normalizados[k] == alvo_tok)
+            candidato = (i, occ, tam)
+            if (melhor is None or candidato[0] < melhor[0]
+                    or (candidato[0] == melhor[0] and candidato[2] < melhor[2])):
+                melhor = candidato
+            break
+    if melhor is None:
+        return None
+    indice, occ, _ = melhor
+    return tokens[indice], occ, indice
+
+
+def _primeira_mencao(fala: str, nomes: set[str]) -> str | None:
+    detalhe = _primeira_mencao_detalhe(fala, nomes)
+    return detalhe[0] if detalhe else None
 
 
 def _frase_de_cada_palavra(fala: str) -> list[int]:
@@ -1549,20 +1727,33 @@ def _props_roleta(bloco: dict, narracao: dict, duracao_s: float) -> dict:
     _exigir(len(palavras) >= quantidade, "faltam marcas para a pergunta da roleta")
     revelar_em = round(float(palavras[quantidade - 1]["fim"]), 3)
     _exigir(0 < revelar_em < duracao_s, "pergunta fora da duração da roleta")
-    # A abertura não pode passar de 3 s: o relato começa em seguida. Se a
-    # pergunta falada for longa, a revelação entra mais cedo que o ideal, mas
-    # a abertura continua curta.
-    fim = min(duracao_s, round(revelar_em + ROLETA_REVELACAO_S, 3),
-              ROLETA_ABERTURA_MAX_S)
-    if revelar_em > fim - 1.0:
-        revelar_em = round(max(0.05, fim - 1.0), 3)
+    # O gancho pode durar mais que a roda. Desloque a roda, nunca a
+    # revelação, e use o nome narrado se ele vier logo depois da pergunta.
+    nome = [_normalizar_palavra(t) for t in (bloco.get("escolhida") or {}).get("nome", "").split()]
+    if nome:
+        for i in range(quantidade, len(palavras) - len(nome) + 1):
+            inicio = float(palavras[i].get("ini", revelar_em))
+            if inicio > revelar_em + 5.0:
+                break
+            trecho = [_normalizar_palavra(p["t"]) for p in palavras[i:i + len(nome)]]
+            if trecho == nome and revelar_em <= inicio < duracao_s - ROLETA_REVELACAO_S:
+                revelar_em = inicio
+                break
+    fim = min(duracao_s, round(revelar_em + ROLETA_REVELACAO_S, 3))
     return {
         **bloco,
-        "ini": 0.0,
+        "ini": round(max(0.0, fim - ROLETA_ABERTURA_MAX_S), 3),
         "revelar_em": revelar_em,
         "fim": fim,
         "imagem": f"piloto/img/{bloco['asset']}.png",
     }
+
+
+def _indices_gesto(fala: str, gesto: str) -> list[int]:
+    palavras = [_normalizar_palavra(p) for p in fala.split()]
+    trecho = [_normalizar_palavra(p) for p in gesto.split()]
+    return [i for i in range(len(palavras) - len(trecho) + 1)
+            if palavras[i:i + len(trecho)] == trecho]
 
 
 def _validar_roteiro_minimo(roteiro: dict) -> None:
@@ -1607,6 +1798,11 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
                         f"asset {aid}: pose {chave!r} inválida (use {POSES_ASSET})")
                 _exigir(isinstance(sufixo, str) and sufixo.strip(),
                         f"asset {aid}: sufixo vazio em `poses.{chave}`")
+        if "gesto" in asset:
+            gesto = asset["gesto"]
+            _exigir(isinstance(gesto, str) and len(gesto.split()) >= 2
+                    and "reage" in (poses or {}),
+                    f"asset {aid}: gesto exige pose reage e duas ou mais palavras da fala")
         acoes = asset.get("acoes")
         if acoes is not None:
             _exigir(isinstance(acoes, list)
@@ -1659,6 +1855,11 @@ def _validar_roteiro_minimo(roteiro: dict) -> None:
             if mascote.get("olhando") is not None:
                 _exigir(mascote["olhando"] in OLHARES_VALIDOS,
                         f"cena {cid}: olhar inválido")
+    for aid, asset in ids.items():
+        if "gesto" in asset:
+            ocorrencias = sum(len(_indices_gesto(cena["fala"], asset["gesto"]))
+                              for cena in cenas if aid in (cena.get("presentes") or []))
+            _exigir(ocorrencias == 1, f"asset {aid}: gesto precisa ocorrer uma vez com o personagem em cena")
     com_mascote = sum(1 for cena in cenas if isinstance(cena.get("mascote"), dict))
     exigido = minimo_de_cenas_com_mascote(len(cenas))
     _exigir(isinstance(cenas[0].get("mascote"), dict),
@@ -1748,6 +1949,21 @@ def poses_da_figura(asset: dict, fala: str, momento: str,
     if not poses:
         return None
     palavras = fala.split()
+    if asset.get("gesto"):
+        # Um gesto que comunica uma pista nunca é uma pose de descanso.
+        trecho = asset["gesto"].strip().casefold()
+        indices = _indices_gesto(fala, trecho)
+        trocas = []
+        if indices:
+            i = indices[0]
+            fim = i + len(trecho.split())
+            for indice, pose in ((i, "reage"), (fim, "parada")):
+                if indice < len(palavras):
+                    alvo = _normalizar_palavra(palavras[indice])
+                    ocorrencia = sum(_normalizar_palavra(t) == alvo for t in palavras[:indice + 1])
+                    trocas.append({"pose": pose, "na_palavra": palavras[indice],
+                                   "ocorrencia": ocorrencia})
+        return {"pose": "parada", "trocas": trocas}
     acoes = {_normalizar_palavra(v) for v in (asset.get("acoes") or [])}
     token_acao = next((t for t in palavras if _normalizar_palavra(t) in acoes), None)
     if token_acao and "acao" in poses:
@@ -1780,6 +1996,20 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
     rosto = next((a for a in monstros if a["id"].endswith("_rosto")), None)
     nomes_monstro = _nomes_do_asset(corpo, config)
     idx_revelacao = _indice_revelacao(minimo, corpo, config)
+    corpos_monstro = [a for a in monstros if not a["id"].endswith("_rosto")]
+    if not corpos_monstro:
+        corpos_monstro = [corpo]
+    elenco_monstros = len(corpos_monstro) > 1
+    nomes_por_monstro = {a["id"]: _nomes_do_asset(a, config)
+                         for a in corpos_monstro}
+    primeira_mencao_por_monstro: dict[str, int | None] = {}
+    for mid, nomes_mid in nomes_por_monstro.items():
+        primeira_mencao_por_monstro[mid] = next(
+            (i for i, c in enumerate(cenas_min)
+             if _primeira_mencao(c.get("fala", ""), nomes_mid)),
+            None,
+        )
+    tem_roleta = isinstance(minimo.get("roleta"), dict)
 
     sequencia_camera = list(ritmo.get("camera_sequencia") or ("push_in", "pan_dir", "pull_out"))
     intensidades = ritmo.get("camera_intensidade") or {}
@@ -1799,12 +2029,14 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
 
     rich_cenas: list[dict] = []
     anteriores: set[str] = set()
+    ja_apareceu: set[str] = set()
     camera_i = 0
     transicao_i = 0
     preto_usados = 0
     prev_camera: str | None = None
     ficha_feita = False
-    titulo_ficha = _nome_de_exibicao(corpo, config)
+    # R2/R3 têm uma lenda por asset: a ficha de uma não vaza para a cena de outra.
+    titulo_ficha = None if elenco_monstros else _nome_de_exibicao(corpo, config)
     ficha = corpo.get("ficha") or {}
     subtitulo = ficha.get("subtitulo")
     if isinstance(subtitulo, str) and _texto_tem_id(subtitulo, corpo):
@@ -1844,44 +2076,101 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
             transicao = transicoes[transicao_i % len(transicoes)]
             transicao_i += 1
 
+        em_gancho = momento == "gancho"
+        emitidos: set[str] = set()
+        ocultou_monstro = False
         camadas: list[dict] = []
         for pid in presentes:
             asset = assets[pid]
-            if pid == corpo["id"]:
-                restante = _camada_base(asset, config)
-                silhueta = indice < idx_revelacao
-                if silhueta:
-                    restante.update({
-                        "plano": "fundo_longe",
-                        "x": float((config.get("composicao") or {}).get(
-                            "monstro_silhueta_x", 0.84)),
-                        "y": 0.98,
-                        "altura": float((ritmo.get("altura_por_papel") or {}).get(
-                            "monstro_silhueta", 0.9)),
-                        "entrada": "surge",
-                        "anim": "respira",
-                        "silhueta": True,
-                        "z": -1,
-                        "chao": False,
-                    })
-                else:
-                    restante.update({
-                        "plano": "frente" if indice == idx_revelacao else "meio",
-                        "x": 0.8,
-                        "y": 0.98,
-                        "altura": float((ritmo.get("altura_por_papel") or {}).get(
-                            "monstro", 1.05)),
-                        "entrada": "pop" if pid not in anteriores else "nenhuma",
-                        "anim": "respira",
-                        "olhos": {"x": 0.5, "y": 0.18},
-                    })
-                if pid in anteriores and silhueta:
-                    restante["entrada"] = "nenhuma"
-                mencao = _primeira_mencao(fala, nomes_monstro)
-                if mencao:
-                    restante["aparece_na_palavra"] = mencao
-                camadas.append(restante)
-                continue
+            if asset.get("papel") == "monstro":
+                nomes_asset = nomes_por_monstro.get(pid, set())
+                detalhe = _primeira_mencao_detalhe(fala, nomes_asset)
+                mencao = detalhe[0] if detalhe else None
+                occ_mencao = detalhe[1] if detalhe else 1
+                primeira = primeira_mencao_por_monstro.get(pid)
+                ja_mencionado = primeira is not None and primeira < indice
+                emitir = False
+                silhueta = False
+                if elenco_monstros:
+                    if pid in anteriores:
+                        emitir = True
+                    elif em_gancho:
+                        emitir = False  # abertura só com pistas
+                    elif detalhe is not None:
+                        emitir = True
+                    elif momento == "revelacao" or pid in ja_apareceu:
+                        emitir = True
+                    if not emitir:
+                        ocultou_monstro = True
+                        continue
+                    camada = _camada_base(asset, config, fala)
+                    poses_fig = poses_da_figura(asset, fala, momento, config)
+                    if poses_fig:
+                        camada["pose"] = poses_fig["pose"]
+                        if poses_fig["trocas"]:
+                            camada["trocas"] = poses_fig["trocas"]
+                    if pid in anteriores:
+                        camada["entrada"] = "nenhuma"
+                    else:
+                        camada["entrada"] = entrada_por_tipo.get("monstro", "pop")
+                        if detalhe is not None:
+                            camada["aparece_na_palavra"] = mencao
+                            if occ_mencao > 1:
+                                camada["ocorrencia"] = occ_mencao
+                    camadas.append(camada)
+                    emitidos.add(pid)
+                    ja_apareceu.add(pid)
+                    continue
+
+                if pid == corpo["id"]:
+                    silhueta = indice < idx_revelacao
+                    if pid in anteriores:
+                        emitir = True
+                    elif em_gancho:
+                        emitir = False  # abertura só com pistas
+                    elif silhueta:
+                        emitir = bool(detalhe is not None or ja_mencionado)
+                    else:
+                        emitir = True
+                    if not emitir:
+                        ocultou_monstro = True
+                        continue
+                    restante = _camada_base(asset, config)
+                    if silhueta:
+                        restante.update({
+                            "plano": "fundo_longe",
+                            "x": float((config.get("composicao") or {}).get(
+                                "monstro_silhueta_x", 0.84)),
+                            "y": 0.98,
+                            "altura": float((ritmo.get("altura_por_papel") or {}).get(
+                                "monstro_silhueta", 0.9)),
+                            "entrada": "surge" if pid not in anteriores else "nenhuma",
+                            "anim": "respira",
+                            "silhueta": True,
+                            "z": -1,
+                            "chao": False,
+                        })
+                    else:
+                        restante.update({
+                            "plano": "frente" if indice == idx_revelacao else "meio",
+                            "x": 0.8,
+                            "y": 0.98,
+                            "altura": float((ritmo.get("altura_por_papel") or {}).get(
+                                "monstro", 1.05)),
+                            "entrada": "pop" if pid not in anteriores else "nenhuma",
+                            "anim": "respira",
+                            "olhos": {"x": 0.5, "y": 0.18},
+                        })
+                    if pid not in anteriores and detalhe is not None:
+                        restante["aparece_na_palavra"] = mencao
+                        if occ_mencao > 1:
+                            restante["ocorrencia"] = occ_mencao
+                    camadas.append(restante)
+                    emitidos.add(pid)
+                    ja_apareceu.add(pid)
+                    continue
+                # Outro asset de monstro em episódio de monstro único (ex.:
+                # recorte auxiliar): segue o mesmo caminho das figuras comuns.
 
             camada = _camada_base(asset, config, fala)
             poses_fig = poses_da_figura(asset, fala, momento, config)
@@ -1900,10 +2189,13 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                 if mencao:
                     camada["aparece_na_palavra"] = mencao
             camadas.append(camada)
+            emitidos.add(pid)
 
         # mascote: fixo da série; a cena pode trocar pose/expressão ou esconder
         mascote = None
         mascote_bruto = cena.get("mascote", "ausente")
+        if ocultou_monstro and not camadas and mascote_bruto in ("ausente", None):
+            mascote_bruto = {"pose": "parado", "expressao": "medo"}
         if mascote_bruto != "ausente" and mascote_bruto is not None:
             mascote_bruto = mascote_bruto if isinstance(mascote_bruto, dict) else {}
             expressao = (mascote_bruto.get("expressao")
@@ -1996,17 +2288,26 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                 efeitos.append({"tipo": "pulsa_olhos", "na_palavra": alvo_pulso,
                                 "alvo": corpo["id"]})
 
-        # ficha do monstro na 1ª menção (fora do último terço da fala), até
-        # 3,5 s e 60% de largura
+        # ficha do monstro na 1ª menção específica (fora do último terço da
+        # fala), até 3,5 s e 60% de largura. O T5 tem cartão próprio na
+        # abertura, então a ficha não entra antes do giro completo.
         insercao = None
-        if titulo_ficha and not ficha_feita:
-            mencao = _primeira_mencao(fala, nomes_monstro)
-            if mencao:
+        abertura = em_gancho and (cena.get("momento") == "gancho"
+                                  or len(cenas_min) > 1)
+        if titulo_ficha and not ficha_feita and not abertura and not (tem_roleta and indice == 0):
+            detalhe_ficha = _primeira_mencao_detalhe(fala, nomes_monstro)
+            if detalhe_ficha is not None:
+                mencao, occ_ficha, pos = detalhe_ficha
                 palavras = fala.split()
-                pos = next(i for i, t in enumerate(palavras) if _forma_casa(t, nomes_monstro))
                 if pos <= 0.7 * len(palavras):
                     janela = int(insercao_cfg.get("ficha_palavras_janela") or 9)
                     sai = palavras[pos + janela] if pos + janela < len(palavras) else None
+                    occ_sai = None
+                    if sai:
+                        alvo_sai = _normalizar_palavra(sai)
+                        occ_sai = sum(
+                            1 for p in palavras[:pos + janela + 1]
+                            if _normalizar_palavra(p) == alvo_sai)
                     insercao = {
                         "tipo": "ficha",
                         "titulo": titulo_ficha.upper(),
@@ -2018,8 +2319,12 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                         "aparece_na_palavra": mencao,
                         "largura": float(insercao_cfg.get("ficha_largura") or 0.6),
                     }
+                    if occ_ficha > 1:
+                        insercao["ocorrencia"] = occ_ficha
                     if sai:
                         insercao["sai_na_palavra"] = sai
+                        if occ_sai and occ_sai > 1:
+                            insercao["sai_ocorrencia"] = occ_sai
                     ficha_feita = True
 
         # gancho: quadro escuro com o whistle + snap zoom no close do mascote
@@ -2183,7 +2488,7 @@ def gerar_roteiro_rico(minimo: dict, config: dict | None = None) -> dict:
                     nova["efeitos"].append({"tipo": "pulsa_olhos", "em": 0.6,
                                             "alvo": rosto["id"]})
         rich_cenas.append(nova)
-        anteriores = set(presentes)
+        anteriores = emitidos
 
     rich = {
         "titulo": minimo.get("titulo") or "T2 Animado",
@@ -2952,23 +3257,113 @@ def _preparar_sfx(origem: Path, destino: Path, max_s: float, nome: str) -> None:
     temporario.unlink(missing_ok=True)
 
 
-def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path) -> tuple[dict[str, Path], list[dict]]:
-    """Prepara os SFX do Pixabay; devolve também as fontes usadas."""
+def _fontes_legado_do_diretorio(sfx_dir: str | Path | None) -> dict[str, dict]:
+    """Crédito conferido pelo adaptador (`<sfx_dir>.fontes.json`), se existir.
+
+    O adaptador grava ao lado da pasta licenciada o mapa arquivo → página/
+    autor/licença; o piloto usa esses campos em `fontes_audio.txt`. Pasta
+    usada direto na CLI não tem o mapa e cai na licença do template.
+    """
+    if not sfx_dir:
+        return {}
+    lado = Path(str(sfx_dir) + ".fontes.json")
+    try:
+        dados = json.loads(lado.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(dados, dict):
+        return {}
+    arquivos = dados.get("arquivos") if isinstance(dados.get("arquivos"), dict) else dados
+    saida: dict[str, dict] = {}
+    for nome, info in arquivos.items():
+        if not isinstance(nome, str) or not isinstance(info, dict):
+            continue
+        campos = {campo: str(info.get(campo) or "").strip()
+                  for campo in ("pagina", "autor", "licenca")}
+        if all(campos.values()):
+            saida[nome] = campos
+    return saida
+
+
+def _fonte_de_arquivo(nome: str, meta: dict[str, dict]) -> dict:
+    info = meta.get(nome) or {}
+    fonte = {"nome": nome, "licenca": info.get("licenca") or LICENCA_PIXABAY}
+    for campo in ("pagina", "autor"):
+        if info.get(campo):
+            fonte[campo] = info[campo]
+    return fonte
+
+
+def _resolver_arquivo_audio(sfx_dir: Path | None, nome_logico: str,
+                            arquivo_cfg: str) -> Path | None:
+    """Arquivo real do som lógico: nome do template ou alias `<som>.<ext>`.
+
+    O acervo licenciado pode ser MP3 (nome do template) ou WAV processado com
+    o nome lógico (`bark.wav` para `bark_4.mp3`); tenta os dois, sem inventar
+    arquivo nenhum.
+    """
+    if sfx_dir is None:
+        return None
+    candidatos: list[Path] = [sfx_dir / arquivo_cfg]
+    for ext in EXTENSOES_AUDIO:
+        candidatos.append(sfx_dir / f"{nome_logico}{ext}")
+    base = Path(arquivo_cfg).stem
+    for ext in EXTENSOES_AUDIO:
+        candidatos.append(sfx_dir / f"{base}{ext}")
+    vistos: set[Path] = set()
+    for caminho in candidatos:
+        if caminho in vistos:
+            continue
+        vistos.add(caminho)
+        if _existe(caminho):
+            return caminho
+    return None
+
+
+def _preparar_sfx_reais(sfx_dir: Path | None, pasta: Path, *,
+                        dry_run: bool = False,
+                        ) -> tuple[dict[str, Path], list[dict]]:
+    """Prepara os SFX reais licenciados; devolve também as fontes usadas.
+
+    Em produção exige o crédito conferido pelo adaptador no sidecar irmão
+    (`<sfx_dir>.fontes.json`); arquivo sem crédito é ignorado. O dry-run aceita
+    a pasta legada para não quebrar a simulação offline.
+    """
     banco: dict[str, Path] = {}
     fontes: list[dict] = []
     if not sfx_dir:
         return banco, fontes
     pasta.mkdir(parents=True, exist_ok=True)
+    meta = _fontes_legado_do_diretorio(sfx_dir)
+    nomes_fontes: set[str] = set()
+
+    def _permitido(origem: Path) -> bool:
+        return dry_run or origem.name in meta
+
+    def _registrar(origem: Path) -> None:
+        if origem.name in nomes_fontes:
+            return
+        nomes_fontes.add(origem.name)
+        fontes.append(_fonte_de_arquivo(origem.name, meta))
+
     for som, (arquivo, max_s) in SFX_ARQUIVOS.items():
-        origem = sfx_dir / arquivo
-        if not _existe(origem):
+        origem = _resolver_arquivo_audio(sfx_dir, som, arquivo)
+        if origem is None or not _permitido(origem):
             continue
         destino = pasta / f"{som}.wav"
         _preparar_sfx(origem, destino, max_s, som)
         banco[som] = destino
-        if arquivo not in {f["nome"] for f in fontes}:
-            fontes.append({"nome": arquivo, "licenca": LICENCA_PIXABAY})
-    if "whistle" in banco:
+        _registrar(origem)
+    if "whistle_far" not in banco:
+        max_far = float(SFX_ARQUIVOS.get("whistle", ("", 3.5))[1])
+        origem_far = _resolver_arquivo_audio(sfx_dir, "whistle_far",
+                                             "whistle_far.wav")
+        if origem_far is not None and _permitido(origem_far):
+            destino = pasta / "whistle_far.wav"
+            _preparar_sfx(origem_far, destino, max_far, "whistle_far")
+            banco["whistle_far"] = destino
+            _registrar(origem_far)
+    if "whistle_far" not in banco and "whistle" in banco:
         destino = pasta / "whistle_far.wav"
         _rodar(
             ["ffmpeg", "-y", "-v", "error", "-i", str(banco["whistle"]), "-af",
@@ -3004,15 +3399,25 @@ def _fallback_sintetico(entrada: dict, sinteticos: dict[str, Path]) -> Path | No
     return sinteticos.get("thump") or next(iter(sinteticos.values()), None)
 
 
+def _credito_conferido(entrada: dict) -> bool:
+    """Página, autor e licença preenchidos: o crédito foi conferido."""
+    origem = entrada.get("origem") if isinstance(entrada, dict) else None
+    if not isinstance(origem, dict):
+        return False
+    return all(isinstance(origem.get(campo), str) and origem[campo].strip()
+               for campo in ("pagina", "autor", "licenca"))
+
+
 def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
-                             biblioteca) -> tuple[dict[str, Path], list[dict]]:
+                             biblioteca, *, dry_run: bool = False,
+                             ) -> tuple[dict[str, Path], list[dict]]:
     """SFX pedidos pelas cenas que existem na biblioteca (normalizados como os reais).
 
     Se o arquivo do catálogo sumiu (ou o sha mudou) entre o roteiro e o mix, a
-    cena não fica muda: usa o próximo candidato válido com as mesmas tags e,
-    sem candidato, o banco sintético para aquele gatilho. A fonte registrada é
-    a que tocou de fato (substituto ou fallback sintetizado).
-    """
+    cena não fica muda em produção se houver o próximo candidato real válido
+    com crédito conferido; sem candidato, o som é omitido. Só o dry-run
+    preserva o banco sintético legado para exercitar o fluxo offline.
+    """  # noqa: D401
     banco: dict[str, Path] = {}
     fontes: list[dict] = []
     if biblioteca is None:
@@ -3035,12 +3440,15 @@ def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
         except AttributeError:  # stub antigo: confere só a existência
             alvo = biblioteca.caminho(entrada)
             valido = bool(alvo and _existe(alvo))
+        if not _credito_conferido(entrada):
+            valido = False
         origem = biblioteca.caminho(entrada)
         if not valido or origem is None or not _existe(origem):
             substituto = _substituto_de_biblioteca(som, entrada, biblioteca)
             origem_sub = biblioteca.caminho(substituto) if substituto else None
             if (substituto is not None and origem_sub is not None
-                    and _existe(origem_sub)):
+                    and _existe(origem_sub)
+                    and _credito_conferido(substituto)):
                 pasta.mkdir(parents=True, exist_ok=True)
                 destino = pasta / f"{som}.wav"
                 _preparar_sfx(origem_sub, destino,
@@ -3051,6 +3459,8 @@ def _preparar_sfx_biblioteca(roteiro: dict, pasta: Path,
                     f"{fonte.get('licenca') or LICENCA_PIXABAY} — substituto de "
                     f"{som} (arquivo original ausente ou com sha diferente)")
                 fontes.append(fonte)
+                continue
+            if not dry_run:
                 continue
             if sinteticos is None:
                 sinteticos = _gerar_sfx_banco(pasta.parent / "sfx_procedural")
@@ -3207,11 +3617,13 @@ def _gerar_sfx_banco(sfx_dir: Path) -> dict[str, Path]:
 
 def _gerar_ambiente(nome: str, dur: float, destino: Path,
                     sfx_dir: Path | None = None,
-                    biblioteca=None) -> dict | None:
-    """Ambiente real (Pixabay ou biblioteca) em loop; sem arquivo, procedural.
+                    biblioteca=None, *, dry_run: bool = False) -> dict | None:
+    """Ambiente real (Pixabay ou biblioteca) em loop.
 
-    Devolve a fonte usada (`{"nome", "pagina", "autor", "licenca"}`), ou None no
-    fallback procedural."""
+    Em produção só entra ambiente real com crédito conferido; sem arquivo o
+    ambiente é omitido (devolve None e não cria o WAV). O dry-run preserva o
+    ruído procedural legado para exercitar o fluxo offline sem assets.
+    """
     dur = max(0.6, dur)
 
     def _loop(fonte: Path, ganho: float) -> dict:
@@ -3228,9 +3640,12 @@ def _gerar_ambiente(nome: str, dur: float, destino: Path,
         return {"nome": fonte.name}
 
     arquivo = AMBIENTES_ARQUIVOS.get(nome)
-    if sfx_dir and arquivo and _existe(sfx_dir / arquivo):
-        fonte = _loop(sfx_dir / arquivo, GANHO_AMBIENTE_REAL)
-        fonte["licenca"] = LICENCA_PIXABAY
+    origem = _resolver_arquivo_audio(sfx_dir, nome, arquivo) if arquivo else None
+    meta = _fontes_legado_do_diretorio(sfx_dir)
+    if origem is not None and (dry_run or origem.name in meta):
+        fonte = _loop(origem, GANHO_AMBIENTE_REAL)
+        fonte.update({k: v for k, v in _fonte_de_arquivo(origem.name, meta).items()
+                      if k != "nome"})
         return fonte
     if biblioteca is not None:
         try:
@@ -3239,9 +3654,18 @@ def _gerar_ambiente(nome: str, dur: float, destino: Path,
             entrada = None
         if entrada and entrada.get("tipo") == "ambiente":
             caminho = biblioteca.caminho(entrada)
-            if caminho is not None and _existe(caminho):
-                fonte = _loop(caminho, GANHO_AMBIENTE_REAL)
+            try:
+                valido = biblioteca.arquivo_ok(entrada)
+            except AttributeError:
+                valido = True
+            except Exception:  # noqa: BLE001
+                valido = False
+            if (valido and _credito_conferido(entrada)
+                    and caminho is not None and _existe(caminho)):
+                _loop(caminho, GANHO_AMBIENTE_REAL)
                 return _fonte_do_catalogo(entrada, Path(caminho).name)
+    if not dry_run:
+        return None
     if nome == "grilos":
         expr = (
             "0.10*sin(2*PI*4200*t)*pow(abs(sin(2*PI*6.5*t)),8)"
@@ -3272,7 +3696,8 @@ def _gerar_ambiente(nome: str, dur: float, destino: Path,
 
 def _montar_ambientes(roteiro: dict, narracao: dict, pasta: Path, total: float,
                       sfx_dir: Path | None = None,
-                      biblioteca=None) -> tuple[Path, list[dict]]:
+                      biblioteca=None, *, dry_run: bool = False,
+                      ) -> tuple[Path, list[dict]]:
     por_id = {cena["id"]: cena for cena in roteiro["cenas"]}
     itens: list[tuple[Path, float]] = []
     fontes: list[dict] = []
@@ -3282,7 +3707,9 @@ def _montar_ambientes(roteiro: dict, narracao: dict, pasta: Path, total: float,
             continue
         arquivo = pasta / f"amb-{tempo['id']}.wav"
         fonte = _gerar_ambiente(nome, tempo["fim"] - tempo["ini"], arquivo,
-                                sfx_dir, biblioteca)
+                                sfx_dir, biblioteca, dry_run=dry_run)
+        if not arquivo.is_file():
+            continue
         if fonte and fonte["nome"] not in {f["nome"] for f in fontes}:
             fontes.append(fonte)
         itens.append((arquivo, tempo["ini"]))
@@ -3454,7 +3881,8 @@ def _linha_fonte(pref: str, fonte) -> str:
 
 
 def _escrever_fontes_audio(saida: Path, fontes_sfx: list, fontes_amb: list,
-                           faixa: str | None, credito: str) -> None:
+                           faixa: str | None, credito: str,
+                           *, dry_run: bool = False) -> None:
     linhas = ["# Fontes de áudio do piloto", ""]
     for fonte in fontes_sfx:
         linhas.append(_linha_fonte("SFX", fonte))
@@ -3462,16 +3890,23 @@ def _escrever_fontes_audio(saida: Path, fontes_sfx: list, fontes_amb: list,
         linhas.append(_linha_fonte("AMBIENTE", fonte))
     if faixa:
         linhas.append(f"MÚSICA: {Path(faixa).name} — {credito or 'crédito indisponível'}")
-    else:
+    elif dry_run:
         linhas.append("MÚSICA: cama musical sintetizada localmente (sem faixa externa)")
+    else:
+        linhas.append("MÚSICA: nenhuma (sem faixa externa)")
     (saida / "fontes_audio.txt").write_text("\n".join(linhas) + "\n", encoding="utf-8")
 
 
 def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
                  sfx_dir: str | Path | None = None,
                  template: dict | None = None,
-                 cauda_s: float = 0.0) -> dict:
-    """Camada de som contínua: música com ducking, ambientes e SFX reais."""
+                 cauda_s: float = 0.0, *, dry_run: bool = False) -> dict:
+    """Camada de som contínua: música com ducking, ambientes e SFX reais.
+
+    Em produção (dry_run=False) só entram efeitos/ambientes reais com crédito
+    conferido; o que faltar é omitido, sem banco sintético, ruído procedural
+    nem assobio final universal. O dry-run preserva esses fallbacks offline.
+    """
     template = template if template is not None else template_atual()
     duck = (template.get("musica") or {}).get("ducking") or {}
     pasta = saida / "audio"
@@ -3479,10 +3914,11 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     total = float(narracao["duracao_s"]) + max(0.0, float(cauda_s))
     fontes_sfx_dir = Path(sfx_dir) if sfx_dir else None
 
-    banco, fontes_sfx = _preparar_sfx_reais(fontes_sfx_dir, pasta / "sfx")
+    banco, fontes_sfx = _preparar_sfx_reais(
+        fontes_sfx_dir, pasta / "sfx", dry_run=dry_run)
     biblioteca = _biblioteca_ativa()
     banco_lib, fontes_lib = _preparar_sfx_biblioteca(
-        roteiro, pasta / "sfx_biblioteca", biblioteca)
+        roteiro, pasta / "sfx_biblioteca", biblioteca, dry_run=dry_run)
     for som, arquivo in banco_lib.items():
         if som not in banco:
             banco[som] = arquivo
@@ -3490,14 +3926,15 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
         if fonte["nome"] not in {f["nome"] for f in fontes_sfx}:
             fontes_sfx.append(fonte)
     faltando = [nome for nome in SFX_VALIDOS if nome not in banco]
-    if faltando:
+    if faltando and dry_run:
         print(f"sfx: sem arquivo real para {', '.join(faltando)}; "
-              "caindo no banco procedural", flush=True)
+              "caindo no banco procedural (dry-run)", flush=True)
         banco.update({nome: arquivo for nome, arquivo
                       in _gerar_sfx_banco(pasta / "sfx_procedural").items()
                       if nome not in banco})
     ambientes, fontes_amb = _montar_ambientes(
         roteiro, narracao, pasta, total, fontes_sfx_dir, biblioteca,
+        dry_run=dry_run,
     )
     posicoes = _posicoes_sfx(roteiro, narracao)
     sem_banco = sorted({som for som, _, _ in posicoes if som not in banco})
@@ -3505,22 +3942,25 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
         print(f"sfx: {', '.join(sem_banco)} fora do banco; sem som na cena",
               flush=True)
         posicoes = [item for item in posicoes if item[0] in banco]
-    if cauda_s > 0 and "whistle_far" in banco:
-        # O vídeo termina com o assobio distante decaindo até o fim (loop).
-        posicoes.append(("whistle_far", round(max(0.0, total - 2.5), 3), -10.0))
     sfx = _montar_sfx(posicoes, banco, total, pasta)
 
     faixa = _escolher_musica(roteiro, template)
     if faixa:
-        musica = Path(faixa)
+        musica: Path | None = Path(faixa)
         loop = True
-    else:
+    elif dry_run:
         musica = pasta / "musica_sintetizada.wav"
         _musica_sintetizada(musica, total)
         loop = False
-    credito = _credito_musica(faixa)
+    else:
+        musica = None
+        loop = False
+    credito = (_credito_musica(faixa) if faixa else
+               ("cama musical sintetizada localmente (sem faixa externa)"
+                if dry_run else ""))
     (saida / "credito_musica.txt").write_text(credito + "\n", encoding="utf-8")
-    _escrever_fontes_audio(saida, fontes_sfx, fontes_amb, faixa, credito)
+    _escrever_fontes_audio(saida, fontes_sfx, fontes_amb, faixa, credito,
+                           dry_run=dry_run)
 
     por_id = {cena["id"]: cena for cena in roteiro["cenas"]}
     valores = [float(por_id[t["id"]].get("musica", 1.0)) for t in narracao["cenas"]]
@@ -3530,32 +3970,56 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
 
     destino = pasta / "mix.mp3"
     comando = ["ffmpeg", "-y", "-v", "error", "-i", str(narracao["audio"])]
-    if loop:
-        comando += ["-stream_loop", "-1", "-i", str(musica)]
-    else:
-        comando += ["-i", str(musica)]
-    comando += ["-i", str(ambientes), "-i", str(sfx)]
+    indice = 1
+    indice_mus = None
+    if musica is not None:
+        indice_mus = indice
+        indice += 1
+        if loop:
+            comando += ["-stream_loop", "-1", "-i", str(musica)]
+        else:
+            comando += ["-i", str(musica)]
+    indice_amb = indice
+    indice += 1
+    comando += ["-i", str(ambientes)]
+    indice_sfx = indice
+    comando += ["-i", str(sfx)]
 
-    filtros = [
-        (f"[0:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
-         f"apad,atrim=0:{total:.3f},asetpts=N/SR/TB,asplit=2[voz][chave0]"),
-        f"[chave0]aformat=sample_rates={SR}:channel_layouts=mono[chave]",
-        (f"[1:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
-         f"atrim=0:{total:.3f},asetpts=N/SR/TB,volume='{ganho}':eval=frame,"
-         f"afade=t=in:st=0:d={FADE_MUSICA_IN_S},"
-         f"afade=t=out:st={fade_out:.3f}:d={FADE_MUSICA_OUT_S}[mus0]"),
-        ("[mus0][chave]sidechaincompress="
-         f"threshold={float(duck.get('threshold', 0.03)):g}:"
-         f"ratio={float(duck.get('ratio', 20)):g}:"
-         f"attack={float(duck.get('attack', 20)):g}:"
-         f"release={float(duck.get('release', 400)):g}[mus]"),
-        (f"[2:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
+    cadeia_voz = (f"aformat=sample_rates={SR}:channel_layouts=stereo,"
+                  f"apad,atrim=0:{total:.3f},asetpts=N/SR/TB")
+    if indice_mus is not None:
+        filtros = [
+            f"[0:a]{cadeia_voz},asplit=2[voz][chave0]",
+            f"[chave0]aformat=sample_rates={SR}:channel_layouts=mono[chave]",
+        ]
+    else:
+        filtros = [f"[0:a]{cadeia_voz}[voz]"]
+    if indice_mus is not None:
+        filtros += [
+            (f"[{indice_mus}:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
+             f"atrim=0:{total:.3f},asetpts=N/SR/TB,volume='{ganho}':eval=frame,"
+             f"afade=t=in:st=0:d={FADE_MUSICA_IN_S},"
+             f"afade=t=out:st={fade_out:.3f}:d={FADE_MUSICA_OUT_S}[mus0]"),
+            ("[mus0][chave]sidechaincompress="
+             f"threshold={float(duck.get('threshold', 0.03)):g}:"
+             f"ratio={float(duck.get('ratio', 20)):g}:"
+             f"attack={float(duck.get('attack', 20)):g}:"
+             f"release={float(duck.get('release', 400)):g}[mus]"),
+        ]
+    filtros += [
+        (f"[{indice_amb}:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
          f"atrim=0:{total:.3f},asetpts=N/SR/TB[amb]"),
-        (f"[3:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
+        (f"[{indice_sfx}:a]aformat=sample_rates={SR}:channel_layouts=stereo,"
          f"atrim=0:{total:.3f},asetpts=N/SR/TB[efx]"),
-        ("[voz][mus][amb][efx]amix=inputs=4:duration=first:normalize=0,"
-         "alimiter=limit=0.95[out]"),
     ]
+    if indice_mus is not None:
+        filtros.append(
+            ("[voz][mus][amb][efx]amix=inputs=4:duration=first:normalize=0,"
+             "alimiter=limit=0.95[out]"))
+    else:
+        filtros.append(
+            ("[voz][amb][efx]amix=inputs=3:duration=first:normalize=0,"
+             "alimiter=limit=0.95[out]"))
     comando += [
         "-filter_complex", ";".join(filtros), "-map", "[out]",
         "-t", f"{total:.3f}", "-c:a", "libmp3lame", "-b:a", "192k", str(destino),
@@ -3565,9 +4029,10 @@ def preparar_mix(roteiro: dict, narracao: dict, saida: Path,
     n_palavras = sum(len(tempo["palavras"]) for tempo in narracao["cenas"])
     dur_narracao = float(narracao["duracao_s"])
     wpm = n_palavras / dur_narracao * 60.0 if dur_narracao > 0 else 0.0
+    nome_musica = (Path(faixa).name if faixa else
+                   ("sintetizada" if dry_run else "nenhuma"))
     print(f"mix: {destino} ({_duracao(destino):.2f}s; música "
-          f"{Path(faixa).name if faixa else 'sintetizada'}; "
-          f"{len(posicoes)} sfx)", flush=True)
+          f"{nome_musica}; {len(posicoes)} sfx)", flush=True)
     print(f"ritmo: {wpm:.1f} palavras/min ({n_palavras} palavras)", flush=True)
     return {
         "audio": destino,
@@ -3600,7 +4065,8 @@ def _reforco_estilo(asset: dict) -> str:
     """Reforço do prompt quando o juiz reprova o estilo do recorte."""
     papel = asset.get("papel")
     if papel == "animal":
-        return "preserve animal anatomy, bold outline and simple cel shading"
+        return ("preserve natural animal anatomy and proportions, thick uniform "
+                "black outline, cel shading, no shadows, no base, no ground")
     if papel == "monstro":
         return REFORCO_ESTILO_MONSTRO
     if papel == "objeto":
@@ -3620,10 +4086,19 @@ def prompt_do_asset(asset: dict, pose: str | None = None,
     if reforco:
         sujeito = f"{sujeito}, {reforco.strip()}"
     negativo = NEGATIVO
-    if asset["tipo"] == "fundo" or asset.get("papel") == "objeto":
+    if asset["tipo"] == "fundo":
         negativo = negativo.replace("fully clothed", "no humans, no human silhouettes")
+    elif asset.get("papel") == "objeto":
+        negativo = negativo.replace(
+            "fully clothed",
+            "no humans, no human silhouettes, not anthropomorphized, no face, "
+            "no eyes, no arms, no legs")
+        negativo = f"{negativo}, {NEGATIVO_RECORTE}"
     elif asset.get("papel") == "animal":
         negativo = negativo.replace("fully clothed", "no humans, no clothing")
+        negativo = f"{negativo}, {NEGATIVO_RECORTE}"
+    else:
+        negativo = f"{negativo}, {NEGATIVO_RECORTE}"
     return f"{prefixo}, {sujeito}, {negativo}"
 
 
@@ -3831,8 +4306,48 @@ def _salvar_estado_juiz(caminho: Path | None, estado: dict) -> None:
             pass
 
 
+_CAMPOS_DEFEITO = (
+    "anatomia", "bracos", "sombra", "sem_sombra", "corresponde_ao_sujeito",
+    "correspondencia", "corresponde", "estilo", "mesmo_traco", "cor_chapada",
+)
+
+
+def _defeito_concreto(resultado) -> bool:
+    """Defeito objetivo apontado pelo juiz (vale mesmo com nota alta).
+
+    Campos booleanos do contrato valem `True` quando a imagem está correta
+    (anatomia, braços, sujeito, estilo e ausência de sombra/base/chão). Mocks
+    antigos que devolvem só `nota` não têm campo nenhum e não disparam defeito.
+    """
+    if not isinstance(resultado, dict):
+        return False
+    for chave in _CAMPOS_DEFEITO:
+        if chave in resultado and resultado[chave] is False:
+            return True
+    for chave in ("tem_sombra", "sombra_visivel", "base_ou_chao"):
+        if resultado.get(chave) is True:
+            return True
+    return resultado.get("defeito") is True
+
+
+def _chamar_juiz(juiz, imagem: Path, referencia: Path, sujeito: str | None):
+    """Passa o sujeito só a juízes que aceitam o argumento (mocks de 2 args)."""
+    if sujeito:
+        try:
+            parametros = inspect.signature(juiz).parameters.values()
+            aceita = any(
+                p.name == "sujeito" or p.kind is inspect.Parameter.VAR_KEYWORD
+                for p in parametros)
+        except (TypeError, ValueError):
+            aceita = False
+        if aceita:
+            return juiz(imagem, referencia, sujeito=sujeito)
+    return juiz(imagem, referencia)
+
+
 def _consultar_juiz_estilo(juiz, imagem: Path, referencia: Path,
-                           estado: dict, caminho_estado: Path | None = None):
+                           estado: dict, caminho_estado: Path | None = None,
+                           sujeito: str | None = None):
     """Uma chamada do juiz, com o teto do episódio e a falha nunca derrubando."""
     if estado["indisponivel"]:
         return None
@@ -3845,7 +4360,7 @@ def _consultar_juiz_estilo(juiz, imagem: Path, referencia: Path,
         return None
     estado["chamadas"] += 1
     try:
-        return juiz(imagem, referencia)
+        return _chamar_juiz(juiz, imagem, referencia, sujeito)
     except Exception as erro:  # noqa: BLE001 - juiz indisponível nunca derruba
         estado["indisponivel"] = True
         estado["avisos"].append(
@@ -3928,8 +4443,9 @@ def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
                 "recortes sem checagem de estilo")
             estado["indisponivel"] = True
         return veredito
+    sujeito = str(asset.get("sujeito") or "").strip() or None
     primeira = _consultar_juiz_estilo(juiz, caminho, referencia, estado,
-                                      caminho_estado)
+                                      caminho_estado, sujeito=sujeito)
     if primeira is None:
         return veredito
     nota = _nota_do_juiz(primeira)
@@ -3939,15 +4455,20 @@ def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
             "mantido sem checagem")
         veredito["mantido"] = True
         return veredito
-    if nota >= NOTA_MINIMA_ESTILO:
-        return {"nota": nota, "regenerado": False, "mantido": True}
+    defeito = _defeito_concreto(primeira)
+    if nota >= NOTA_MINIMA_ESTILO and not defeito:
+        return {"nota": nota, "regenerado": False, "mantido": True,
+                "defeito": False}
     if not _cabe_reforco(orcamento):
+        detalhe = f" estilo {nota:g}/10" if nota < NOTA_MINIMA_ESTILO else " defeito concreto"
         estado["avisos"].append(
-            f"recorte {asset['id']}: estilo {nota:g}/10, mas o reforço não cabe "
+            f"recorte {asset['id']}:{detalhe}, mas o reforço não cabe "
             "no orçamento (imagens/dólares); primeira imagem mantida")
-        return {"nota": nota, "regenerado": False, "mantido": True}
+        return {"nota": nota, "regenerado": False, "mantido": True,
+                "defeito": defeito}
     # Uma segunda geração com o prompt reforçado; a checagem seguinte conta
-    # no mesmo teto de chamadas. Qualquer falha mantém a primeira imagem.
+    # no mesmo teto de chamadas. Só troca a imagem definitiva se o juiz
+    # aprovar a regeneração sem defeito concreto; senão restaura a primeira.
     temporario = caminho.with_name(f"{caminho.stem}.reforco.png")
     try:
         _gerar_imagem_real(asset, temporario, raws, pose,
@@ -3958,7 +4479,12 @@ def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
         estado["avisos"].append(
             f"recorte {asset['id']}: reforço de estilo falhou "
             f"({type(erro).__name__}); primeira imagem mantida")
-        return {"nota": nota, "regenerado": False, "mantido": True}
+        return {"nota": nota, "regenerado": False, "mantido": True,
+                "defeito": defeito}
+    try:
+        original = caminho.read_bytes()
+    except OSError:
+        original = None
     temporario.replace(caminho)
     estado["regeneradas"] = int(estado.get("regeneradas") or 0) + 1
     if isinstance(orcamento, dict):
@@ -3969,21 +4495,37 @@ def _qa_estilo_do_recorte(asset: dict, caminho: Path, raws: Path,
                 + CUSTO_IMAGEM_ESTIMADO_USD)
     _salvar_estado_juiz(caminho_estado, estado)
     segunda = _consultar_juiz_estilo(juiz, caminho, referencia, estado,
-                                     caminho_estado)
+                                     caminho_estado, sujeito=sujeito)
+
+    def _restaurar_primeira() -> None:
+        if original is not None:
+            caminho.write_bytes(original)
+
     if segunda is None:
+        _restaurar_primeira()
         estado["avisos"].append(
             f"recorte {asset['id']}: gerado de novo com estilo reforçado, "
-            "mas sem nova checagem do juiz")
-        return {"nota": nota, "regenerado": True, "mantido": True}
+            "mas sem nova checagem do juiz; primeira imagem mantida")
+        return {"nota": nota, "regenerado": True, "mantido": True,
+                "defeito": defeito}
     nota_final = _nota_do_juiz(segunda)
-    if nota_final is None or nota_final < NOTA_MINIMA_ESTILO:
-        detalhe = "nota inválida" if nota_final is None else f"nota {nota_final:g}/10"
+    defeito_final = _defeito_concreto(segunda)
+    if (nota_final is None or nota_final < NOTA_MINIMA_ESTILO
+            or defeito_final):
+        if nota_final is None:
+            detalhe = "nota inválida"
+        elif nota_final < NOTA_MINIMA_ESTILO:
+            detalhe = f"nota {nota_final:g}/10"
+        else:
+            detalhe = f"defeito concreto com nota {nota_final:g}/10"
+        _restaurar_primeira()
         estado["avisos"].append(
             f"recorte {asset['id']}: estilo abaixo do mínimo após reforço "
-            f"({detalhe}, mínimo {NOTA_MINIMA_ESTILO:g}); mantido")
-        return {"nota": nota if nota_final is None else nota_final,
-                "regenerado": True, "mantido": True}
-    return {"nota": nota_final, "regenerado": True, "mantido": True}
+            f"({detalhe}, mínimo {NOTA_MINIMA_ESTILO:g}); primeira imagem mantida")
+        return {"nota": nota, "regenerado": True, "mantido": True,
+                "defeito": defeito}
+    return {"nota": nota_final, "regenerado": True, "mantido": True,
+            "defeito": False}
 
 
 MARCADOR_ORIGEM_SUFIXO = ".origem.json"
@@ -4096,7 +4638,8 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
         item = {"asset": asset, "pose": pose, "arquivo": arquivo}
         if qa:
             veredito = estado["assets"].get(nome) or {}
-            item["qa_estilo"] = {"nota": veredito.get("nota")}
+            item["qa_estilo"] = {"nota": veredito.get("nota"),
+                                 "defeito": bool(veredito.get("defeito"))}
         return item
 
     for posicao, (asset, nome, pose) in enumerate(plano):
@@ -4181,6 +4724,7 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                     "nota": veredito.get("nota"),
                     "regenerado": bool(veredito.get("regenerado")),
                     "mantido": True,
+                    "defeito": bool(veredito.get("defeito")),
                 }
                 _salvar_estado_juiz(caminho_estado, estado)
             if gerada_agora:
@@ -4195,13 +4739,18 @@ def preparar_imagens(roteiro: dict, saida: Path, dry_run: bool, *,
                  "regeneradas": int(estado.get("regeneradas") or 0),
                  "avisos": list(estado["avisos"]),
                  "indisponivel": estado["indisponivel"],
+                 "sem_nota": sorted(
+                     item["arquivo"].stem for item in novas
+                     if item["asset"].get("papel") in PAPEIS_QA_ESTILO
+                     and (item.get("qa_estilo") or {}).get("nota") is None),
                  "reprovados": sorted(
                      nome for nome, veredito in estado["assets"].items()
                      if nome in {nome_plano for _, nome_plano, _ in plano}
                      and isinstance(veredito, dict)
-                     and isinstance(veredito.get("nota"), (int, float))
-                     and not isinstance(veredito["nota"], bool)
-                     and veredito["nota"] < NOTA_MINIMA_ESTILO)}
+                     and ((isinstance(veredito.get("nota"), (int, float))
+                           and not isinstance(veredito["nota"], bool)
+                           and veredito["nota"] < NOTA_MINIMA_ESTILO)
+                          or veredito.get("defeito") is True))}
     for aviso in qa_estilo["avisos"]:
         print(f"qa: aviso [estilo] {aviso}", flush=True)
     return {"geradas": geradas, "reusadas": reusadas,
@@ -4311,6 +4860,8 @@ def _juiz_aprovou(qa_estilo) -> bool:
     """O juiz de estilo não reprovou o recorte (sem juiz conta como aprovado)."""
     if not isinstance(qa_estilo, dict):
         return True
+    if _defeito_concreto(qa_estilo):
+        return False
     nota = _nota_do_juiz(qa_estilo)
     return nota is None or nota >= NOTA_MINIMA_ESTILO
 
@@ -4319,6 +4870,8 @@ def _qa_estilo_aprovado(qa_estilo) -> bool:
     """Nenhum recorte ficou abaixo do mínimo de estilo (sem juiz = aprovado)."""
     if not isinstance(qa_estilo, dict):
         return True
+    if qa_estilo.get("indisponivel") or qa_estilo.get("sem_nota"):
+        return False
     return not qa_estilo.get("reprovados")
 
 
@@ -4400,10 +4953,16 @@ def _importar_novos_na_biblioteca(roteiro: dict, novas, episodio: str,
             if _juiz_aprovou(qa_por_pose.get(pose)):
                 poses[pose] = arquivo
                 continue
-            nota = _nota_do_juiz(qa_por_pose.get(pose))
+            resultado_qa = qa_por_pose.get(pose)
+            nota = _nota_do_juiz(resultado_qa)
+            if _defeito_concreto(resultado_qa):
+                motivo = "defeito concreto"
+            elif nota is None:
+                motivo = "nota ausente ou inválida"
+            else:
+                motivo = f"nota {nota:g} < {NOTA_MINIMA_ESTILO:g}"
             print(f"aviso: biblioteca: {aid}: pose {pose} reprovada no juiz de "
-                  f"estilo (nota {nota:g} < {NOTA_MINIMA_ESTILO:g}); "
-                  "não importada", file=sys.stderr, flush=True)
+                  f"estilo ({motivo}); não importada", file=sys.stderr, flush=True)
         if not poses:
             continue
         tipo_bib = _tipo_de_biblioteca(asset)
@@ -5180,12 +5739,14 @@ def _camada_props(camada: dict, aspecto: float, palavras: list[dict] | None = No
         props["sobre_escuro"] = True
     if camada.get("atraso_s") is not None:
         props["atraso_s"] = float(camada["atraso_s"])
-    aparece = _tempo_palavra(palavras, camada.get("aparece_na_palavra"),
-                             int(camada.get("ocorrencia") or 1))
+    aparece = camada.get("aparece_em")
+    if aparece is None:
+        aparece = _tempo_palavra(palavras, camada.get("aparece_na_palavra"),
+                                 int(camada.get("ocorrencia") or 1))
     if aparece is not None:
-        props["aparece_em"] = round(aparece, 3)
+        props["aparece_em"] = round(float(aparece), 3)
     sai = _tempo_palavra(palavras, camada.get("sai_na_palavra"),
-                         int(camada.get("ocorrencia") or 1))
+                         int(camada.get("sai_ocorrencia", 1) or 1))
     if sai is not None:
         props["sai_em"] = round(sai, 3)
     if camada.get("olhos_brilham") is not None:
@@ -5249,7 +5810,7 @@ def _mascote_props(mascote: dict | None, aspectos_mascote: dict[str, float],
     if aparece is not None:
         props["aparece_em"] = round(aparece, 3)
     sai = _tempo_palavra(palavras, mascote.get("sai_na_palavra"),
-                         int(mascote.get("ocorrencia") or 1))
+                         int(mascote.get("sai_ocorrencia", 1) or 1))
     if sai is not None:
         props["sai_em"] = round(sai, 3)
     return props
@@ -5270,10 +5831,12 @@ def _insercao_props(insercao: dict | None, cena: dict,
                              int(insercao.get("ocorrencia") or 1))
     if aparece is not None:
         ini = max(0.0, aparece - cena_ini)
+    sai_occ = insercao.get("sai_ocorrencia", 1)
     sai = _tempo_palavra(palavras, insercao.get("sai_na_palavra"),
-                         int(insercao.get("ocorrencia") or 1))
+                         int(sai_occ or 1))
     if sai is not None:
-        fim = max(ini + 0.5, sai - cena_ini)
+        fim = sai - cena_ini
+    fim = max(fim, ini + 0.5)
     props = {
         "tipo": insercao.get("tipo", "ficha"),
         "titulo": insercao.get("titulo", ""),
@@ -5440,6 +6003,15 @@ def _encaixar_faces_no_quadro(cena_props: dict) -> None:
                                   float(item.get("x", 0.5)))), 4)
         if item.get("papel") == "monstro" and not item.get("chao"):
             _separar_rosto_do_monstro(cena_props, item)
+
+    # Mesmo com a cabeça da criatura inteira no quadro, o corpo dela pode
+    # encobrir o menino. A pista no chão também fica atrás dele até o detalhe.
+    mascote = cena_props.get("mascote")
+    if mascote:
+        for camada in cena_props["camadas"]:
+            if (camada.get("papel") == "monstro" or camada.get("deitado")) and _cobre_rosto(
+                    _enq.caixa_no_quadro(camada), mascote):
+                camada["z"] = min(camada.get("z", 0), mascote.get("z", 0) - 1)
 
 
 def _separar_rosto_do_monstro(cena: dict, monstro: dict) -> None:
@@ -5730,17 +6302,34 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
     por_id = {cena["id"]: cena for cena in roteiro["cenas"]}
     com_poses = {asset["id"] for asset in roteiro["assets"] if asset.get("poses")}
     cenas = []
+    duracao = round(narracao["duracao_s"] + cauda_s, 3)
+    roleta_props = (_props_roleta(roleta, narracao, duracao)
+                    if roleta else None)
+    limite_roleta = (float(roleta_props["fim"])
+                     if roleta_props and _numero(roleta_props.get("fim")) else None)
     for tempo in narracao["cenas"]:
         cena = por_id[tempo["id"]]
         palavras_cena = tempo["palavras"]
         alta = legenda_alta(cena, aspectos, aspectos_mascote)
+        camadas_brutas = []
+        for camada in cena.get("camadas") or []:
+            base = ({**camada, "pose": camada.get("pose") or "parada"}
+                    if camada["asset"] in com_poses else dict(camada))
+            if (limite_roleta is not None and base.get("papel") == "monstro"
+                    and tempo["ini"] < limite_roleta):
+                aparece_word = _tempo_palavra(
+                    palavras_cena, base.get("aparece_na_palavra"),
+                    int(base.get("ocorrencia") or 1))
+                if aparece_word is None or aparece_word < limite_roleta:
+                    base["aparece_em"] = limite_roleta
+                    base.pop("aparece_na_palavra", None)
+            camadas_brutas.append((base, camada))
         camadas_props = [
             _camada_props(
-                {**camada, "pose": camada.get("pose") or "parada"}
-                if camada["asset"] in com_poses else camada,
-                _aspecto_da_camada(camada, aspectos), palavras_cena,
+                camada,
+                _aspecto_da_camada(original, aspectos), palavras_cena,
             )
-            for camada in (cena.get("camadas") or [])
+            for camada, original in camadas_brutas
         ]
         mascote_props = _mascote_props(cena.get("mascote"), aspectos_mascote,
                                        palavras_cena)
@@ -5759,6 +6348,15 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
         efeitos = _enq.limitar_flashes(efeitos, transicao)
         insercao = _insercao_props(cena.get("insercao"), cena, aspectos,
                                   aspectos_mascote, palavras_cena, tempo["ini"])
+        if (insercao is not None and limite_roleta is not None
+                and tempo["ini"] < limite_roleta):
+            absoluto = tempo["ini"] + float(insercao["ini"])
+            fim_absoluto = tempo["ini"] + float(insercao["fim"])
+            if absoluto < limite_roleta - 1e-6:
+                if fim_absoluto > limite_roleta + 0.05:
+                    insercao["ini"] = round(limite_roleta - tempo["ini"], 3)
+                else:
+                    insercao = None
         if insercao and cena["insercao"].get("imagem") in com_poses:
             insercao["imagem"] = f"piloto/img/{cena['insercao']['imagem']}__parada.png"
         cena_props = {
@@ -5823,7 +6421,6 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
         if cena.get("composicao_auto"):
             _avisar_poses_longas(cena_props)
         cenas.append(cena_props)
-    duracao = round(narracao["duracao_s"] + cauda_s, 3)
     if cauda_s > 0 and cenas:
         # A caveira fica 0,4 s além da fala; o loop escuro entra depois.
         caveira_s = cauda_s - float(cenas[-1].get("loop_s") or 0.0)
@@ -5839,8 +6436,8 @@ def montar_props(roteiro: dict, narracao: dict, estilo: str,
         "palavras": narracao["palavras"],
         "cenas": cenas,
     }
-    if roleta:
-        props["roleta"] = _props_roleta(roleta, narracao, duracao)
+    if roleta_props:
+        props["roleta"] = roleta_props
     if narracao.get("provedor_tts"):
         # Provedor efetivo da narração (o template pedir gemini não basta: um
         # 429 pode ter caído para o Edge). Fica no props para a telemetria.
@@ -5984,10 +6581,11 @@ def _carregar_ambiente() -> None:
     utils.carregar_dotenv(str(env) if env.is_file() else None)
 
 
-def _juiz_estilo_padrao(imagem: str | Path, referencia: str | Path):
+def _juiz_estilo_padrao(imagem: str | Path, referencia: str | Path, *,
+                        sujeito: str | None = None):
     """Juiz de visão barato do repo (Gemini) para comparar recorte e mascote."""
     from dramamuse.qa_estilo import avaliar
-    return avaliar(imagem, referencia)
+    return avaliar(imagem, referencia, sujeito=sujeito)
 
 
 def executar(roteiro_caminho: str | Path, saida: str | Path,
@@ -6049,7 +6647,7 @@ def executar(roteiro_caminho: str | Path, saida: str | Path,
             minimo_s - cauda_s, maximo_s - cauda_s - 1 / FPS)}
     narracao = preparar_narracao(roteiro, saida, dry_run, template)
     mix = preparar_mix(roteiro, narracao, saida, sfx_dir=sfx_dir,
-                       template=template, cauda_s=cauda_s)
+                       template=template, cauda_s=cauda_s, dry_run=dry_run)
     narracao["audio"] = mix["audio"]
     imagens = preparar_imagens(
         roteiro, saida, dry_run, gerar_imagem=gerar_imagem,

@@ -115,6 +115,7 @@ def test_dry_run_so_props_gera_props_e_placeholders(dry):
     assert props["imagens"] == {
         "criatura": "ficha/img/criatura.png",
         "fundo": "ficha/img/fundo.png",
+        "fundos": ["ficha/img/fundo.png"],
     }
     # Placeholders existem no disco no caminho que o `public/` vai usar.
     assert (saida / "img" / "criatura.png").is_file()

@@ -77,10 +77,12 @@ REGRAS_GANCHO_EN = (
     "thing (the concrete threat or anomaly) or immediate danger with stakes, in at "
     "most 10 words; never open with a generic warning (never, don't, do not, "
     "beware), a rhetorical question or a scenery/setup line. gancho_tela.imagem_frame0 "
-    "and the anchor-0 image of scene 1 show that threat or anomaly as the main "
-    "subject, in close-up or medium shot, with the deep red accent on the wrong "
-    "detail; a scenery-only or atmosphere-only shot is not a hook image. Name the "
-    "creature or the concrete threat in both image descriptions. "
+    "and the anchor-0 image of scene 1 show a concrete physical clue tied to the "
+    "named creature or anomaly as the main subject, in close-up or medium shot, "
+    "with the deep red accent on the wrong detail; a scenery-only or "
+    "atmosphere-only shot is not a hook image, and show the creature body only "
+    "after its spoken presentation. Name the creature or the concrete threat in "
+    "both image descriptions using its exact name. "
     "The first three seconds also say who is in danger and what they lose if the "
     "rule is broken; no backstory and no establishing shot before that. "
 )
@@ -94,9 +96,12 @@ REGRAS_GANCHO_SOBREVIVENCIA_EN = (
     "A country or legend region named by the brief is allowed once as grounded "
     "context, never as a travel description. "
     "Follow in seconds 3-5 with a concrete sensory escalation that opens a mystery "
-    "loop. gancho_tela.imagem_frame0 and the anchor-0 image of scene 1 show the "
-    "creature or anomaly in tight close-up with deep red accent on the wrong detail. "
-    "Name the creature or the concrete threat in both image descriptions. "
+    "loop. gancho_tela.imagem_frame0 and the anchor-0 image of scene 1 show a "
+    "concrete physical clue tied to the named creature or anomaly, never its "
+    "body, in tight close-up with deep red accent on the wrong detail. "
+    "Name the creature or the concrete threat in both image descriptions. Use "
+    "its exact name in both. "
+    "Show the creature only after its spoken presentation. "
 )
 
 
@@ -130,7 +135,8 @@ REGRAS_NARRADOR_ANIMADO = (
 DIRECAO_T1_EN = (
     "T1 STORY ENGINE (one night, one narrator, one place, one rule): "
     "(1) 0-3s: the first spoken sentence shows the wrong thing already in motion, "
-    "at most 10 words, with the threat visible in frame 0. "
+    "at most 10 words, with a concrete physical clue to the named threat in "
+    "frame 0 and the creature body shown only after its spoken presentation. "
     "(2) 3-10s: say who is in danger and what they lose; no biography. "
     "(3) Every 6-8s open a concrete question and answer the previous one; each "
     "scene ends on a small turn, never on a summary. "
@@ -152,7 +158,9 @@ DIRECAO_T1_EN = (
 # com `abertura.py` e com os validadores de formato.
 _BATIDAS_POR_ROTEIRO: dict[str, tuple[str, ...]] = {
     "sobreviva": (
-        "hook 0-3s with the creature on screen. would_you = a concrete threat "
+        "hook 0-3s with a concrete physical clue tied to the named creature, "
+        "never its body, and show the creature only after its spoken "
+        "presentation. would_you = a concrete threat "
         "closing in, then 'Would you survive this? One of the monsters has "
         "escaped: the <creature> of <place>'. atlas = 'In <country>, <signal>' "
         "then the survival order in CAPS.",
@@ -163,16 +171,19 @@ _BATIDAS_POR_ROTEIRO: dict[str, tuple[str, ...]] = {
         "close: the question 'Would you have survived?' or an order in CAPS",
     ),
     "top5": (
-        "hook 0-3s: a concrete in-scene threat, then 'Five Brazilian legends "
-        "that...' with the five creatures in frame 0",
+        "hook 0-3s: a concrete in-scene threat or a concrete physical clue tied "
+        "to a named creature, then 'Five Brazilian legends that...' with each "
+        "creature shown only after its card's spoken presentation",
         "5 cards of 15-18s in rising fear order: name and place, one visual "
         "trait, the lethal detail, the protection rule",
         "the last card is the strongest and must not introduce a new rule",
         "close: 'Which one would you not survive?'",
     ),
     "duelo": (
-        "X vs Y. Who wins? with both creatures in frame 0 (a Brazilian legend "
-        "against a famous outside one when possible)",
+        "X vs Y. Who wins? opening on a concrete physical clue tied to one "
+        "named fighter, never its body (a Brazilian legend "
+        "against a famous outside one when possible); show each creature only "
+        "after its spoken presentation in its own round",
         "round 1 X: power, how it hunts, traditional weakness",
         "round 2 Y: the same three beats",
         "clash in 3 action beats that exploit the stated weaknesses",
@@ -180,8 +191,9 @@ _BATIDAS_POR_ROTEIRO: dict[str, tuple[str, ...]] = {
         "close: 'Who do you think wins?'",
     ),
     "pesadelo": (
-        "0-5s: the creature visible plus 'In <place>, <who> learns one rule: "
-        "<rule>'",
+        "0-5s: a concrete physical clue tied to the named creature, never its "
+        "body, plus 'In <place>, <who> learns one rule: <rule>', showing the "
+        "creature only after its spoken presentation",
         "lore 5-30s: 2-3 traits, what it does, the traditional protection",
         "encounter 30s-2:30: a broken rule, danger imitating a known voice, an "
         "adult protecting with the ritual",
@@ -212,8 +224,10 @@ _ABERTURA_POR_ROTEIRO: dict[str, str] = {
         "OPENING (top5): sentence 1 is a concrete in-scene threat or strange "
         "track, at most 10 words. The count line 'Five Brazilian legends' and, "
         "in the question variant, the question come after that first concrete "
-        "statement, never as sentence 1. Put the creature named in the hook in "
-        "both gancho_tela.imagem_frame0 and the anchor-0 image of scene 1. Then "
+        "statement, never as sentence 1. Put a concrete physical clue tied to "
+        "the creature named in the hook (exact name, no visible body) in both "
+        "gancho_tela.imagem_frame0 and the anchor-0 image of scene 1, and show "
+        "each creature only after its card's spoken presentation. Then "
         "run the five cards in rising fear order; each card says its name, "
         "place, one visual, the lethal detail and the protection out loud, and "
         "the last card is the strongest without adding a new rule. "
@@ -221,8 +235,10 @@ _ABERTURA_POR_ROTEIRO: dict[str, str] = {
     "duelo": (
         "OPENING (duelo): sentence 1 is a concrete clash image, at most 10 "
         "words. Sentence 2 names both fighters and asks 'Who wins?'. Never open "
-        "on the question or on a tale framing. Put one named fighter in both "
-        "gancho_tela.imagem_frame0 and the anchor-0 image of scene 1. State each "
+        "on the question or on a tale framing. Put a concrete physical clue "
+        "tied to one named fighter (exact name, no visible body) in both "
+        "gancho_tela.imagem_frame0 and the anchor-0 image of scene 1, and show "
+        "each creature only after its spoken presentation in its round. State each "
         "side's power, hunt and weakness in its own round before the clash, and "
         "make every clash move exploit a weakness already stated. "
     ),
@@ -233,8 +249,10 @@ _ABERTURA_POR_ROTEIRO: dict[str, str] = {
         "as sentence 1. Then say 'In <place>, you learn one rule: <rule>' in the "
         "same opening scene; when the place begins with an article (for example "
         "'a backland town'), never make that the first sentence, because the "
-        "local opening gate rejects a scenery prefix. Make the threat act within "
-        "7 seconds. "
+        "local opening gate rejects a scenery prefix. The opening scene shows "
+        "only a concrete physical clue tied to the named creature (exact name, "
+        "no visible body), and the creature appears only after its spoken "
+        "presentation in the lore. Make the threat act within 7 seconds. "
     ),
 }
 
@@ -299,7 +317,8 @@ _CENAS_POR_ROTEIRO: dict[str, str] = {
     ),
     "pesadelo": (
         "SCENES: spread the five beats across the scene count; the opening scene "
-        "holds the creature, the rule and the series question. "
+        "holds the rule and the series question, while the creature waits for "
+        "its spoken presentation in the lore. "
     ),
 }
 
@@ -310,6 +329,17 @@ _REGRA_FORMATO_COMUM = (
     "cause before effect; never repeat a beat with different words. "
     "State the rule before it is used and never make the first spoken sentence a "
     "restatement of the title. "
+)
+
+_REGRA_PISTA_QUADRO_ZERO = (
+    "FRAME-ZERO AND ANCHOR-ZERO IMAGES: gancho_tela.imagem_frame0 and the "
+    "anchor-0 image of scene 1 must each use the exact creature name "
+    "and show a concrete "
+    "physical clue tied to that named creature instead of its body (for "
+    "example, 'Fire Snake tracks'), in close-up or medium shot with the deep "
+    "red accent on the wrong detail; no scenery-only image and no visible body "
+    "in frame 0 or anchor 0. Show each creature only after its spoken "
+    "presentation. "
 )
 
 
@@ -369,6 +399,7 @@ def _instrucoes_formato(formato: dict) -> tuple[str, str]:
     linhas.append(_RETENCAO_POR_ROTEIRO.get(template, ""))
     linhas.append(_CENAS_POR_ROTEIRO.get(template, ""))
     linhas.append(_REGRA_FORMATO_COMUM)
+    linhas.append(_REGRA_PISTA_QUADRO_ZERO)
     linhas.append(_CAMPOS_POR_ROTEIRO.get(template, ""))
     linhas.append(
         "Start each of the first two scenes with a sentence of at most ten words. "
@@ -404,8 +435,11 @@ def _prompt_avulso(tema: str, ct, template_video: str | None = None,
     elif template_video == "roleta":
         bloco_formato += (
             " In scene one start with 3-5 words of physical danger, then ask "
-            "'Would you survive this?' End the scene there. Introduce the "
-            "escaped creature by name and place in scene two.")
+            "'Would you survive this?' End the scene there. Wait for the wheel "
+            "spin before showing the creature; until then show only the named "
+            "creature's concrete physical clue, never its body. Introduce the "
+            "escaped creature by name and place in scene two. Reveal its body "
+            "only once the spin ends and the name is spoken.")
     narrador = REGRAS_NARRADOR_ANIMADO
     rubrica = ct.regras.rubrica
     if formato:

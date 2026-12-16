@@ -60,7 +60,7 @@ const Sinais: React.FC<{ props: FichaProps; tempo: number; duracao: number }> = 
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
         {linhas.map((linha, i) => {
-          const atraso = 0.5 + i * Math.min(1.2, Math.max(0.7, duracao / (linhas.length + 1)));
+          const atraso = 0.35 + i * Math.min(4, duracao / Math.max(1, linhas.length));
           const aparece = interpolate(tempo, [atraso, atraso + 0.4], [0, 1], {
             extrapolateLeft: "clamp",
             extrapolateRight: "clamp",
@@ -217,16 +217,7 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
   if (cena.tipo === "abertura") {
     conteudo = (
       <>
-        <Criatura
-          imagem={props.imagens.criatura}
-          progresso={progresso}
-          localFrame={frame}
-          destaque
-          altura={0.44}
-          x={0.5}
-          baseY={0.74}
-          presenca={0.94}
-        />
+        {/* A criatura fica guardada: a abertura mostra so o cenario e o aviso. */}
         {/* Kicker fixo: hierarquia ja montada no frame zero. */}
         <div
           style={{
@@ -262,8 +253,8 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
           />
         </div>
         <Carimbo
-          texto="ESCAPED"
-          inicio_s={0.55}
+          texto="WARNING"
+          inicio_s={Math.min(3, duracao * 0.3)}
           tempo={localTempo}
           fps={fps}
           tamanho={94}
@@ -295,7 +286,7 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
               wordBreak: "break-word",
             }}
           >
-            {props.criatura.nome}
+            {props.criatura.origem}
           </div>
           {/* A ameaca ja vem cheia: o gancho aparece no primeiro quadro. */}
           <div
@@ -319,7 +310,7 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
             >
               THREAT LEVEL
             </span>
-            <BarraAmeaca nivel={props.criatura.ameaca} progresso={1} />
+            <BarraAmeaca nivel={props.criatura.ameaca} progresso={Math.min(1, localTempo / 1.4)} />
           </div>
         </div>
       </>
@@ -327,15 +318,7 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
   } else if (cena.tipo === "ficha") {
     conteudo = (
       <>
-        <Criatura
-          imagem={props.imagens.criatura}
-          progresso={progresso}
-          localFrame={frame}
-          destaque
-          altura={0.31}
-          baseY={0.76}
-          espelhar
-        />
+        {/* Sem criatura na ficha: os indícios ainda estao por vir. */}
         <FichaCard criatura={props.criatura} localFrame={frame} fps={fps} />
         <Carimbo
           texto="CLASSIFIED"
@@ -352,14 +335,7 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
   } else if (cena.tipo === "sinais") {
     conteudo = (
       <>
-        <Criatura
-          imagem={props.imagens.criatura}
-          progresso={progresso}
-          localFrame={frame}
-          destaque
-          altura={0.36}
-          baseY={0.75}
-        />
+        {/* Os sinais preparam a chegada; a criatura so aparece depois deles. */}
         <Sinais props={props} tempo={localTempo} duracao={duracao} />
       </>
     );
@@ -423,9 +399,23 @@ export const Cena: React.FC<CenaProps> = ({ cena, indice, props, tempo }) => {
     );
   }
 
+  const fundos = props.imagens.fundos ?? [];
+  const fundo =
+    cena.fundo ?? fundos[indice % Math.max(1, fundos.length)] ?? props.imagens.fundo;
+
+  // Muda para um detalhe do mesmo cenário na pausa mais próxima do meio.
+  const meio = (cena.inicio_s + cena.fim_s) / 2;
+  const corte = props.palavras
+    .filter((p) => Math.abs(p.inicio_s - meio) < duracao * 0.15)
+    .reduce((melhor, p) => Math.abs(p.inicio_s - meio) < Math.abs(melhor - meio)
+      ? p.inicio_s : melhor, cena.fim_s);
+  const detalhe = duracao >= 8 && tempo >= corte;
+
   return (
     <AbsoluteFill style={{ backgroundColor: COR.preto }}>
-      <Fundo imagem={props.imagens.fundo} progresso={progresso} variacao={indice} />
+      <AbsoluteFill style={{transform: detalhe ? "scale(1.28)" : "none"}}>
+        <Fundo imagem={fundo} progresso={progresso} variacao={indice} />
+      </AbsoluteFill>
       {conteudo}
       <div
         style={{

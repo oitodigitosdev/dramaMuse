@@ -14,20 +14,6 @@ from typing import Any
 
 from .plano_visual import GRAFICOS_VALIDOS, SFX_VALIDOS
 
-_SFX_DURACOES: dict[str, int] = {
-    "boom": 36,
-    "knock": 45,
-    "whoosh": 15,
-    "ring": 66,
-}
-_SFX_VOLUMES: dict[str, float] = {
-    "boom": 0.65,
-    "knock": 0.7,
-    "whoosh": 0.45,
-    "ring": 0.35,
-}
-
-
 FPS = 30
 WIDTH = 1080
 HEIGHT = 1920
@@ -73,7 +59,7 @@ FLASH_FRAMES = 3
 # punch (close do proprio recorte ancorado no rosto/topo do bbox do alfa),
 # lado e espelho. Nada de flash nem escurecimento.
 INTERVALO_MAX_SEM_CORTE_S = 3.6
-MARGEM_CORTE_BATIDA = 4
+MARGEM_CORTE_BATIDA = 15
 ESPACAMENTO_MIN_CORTE_S = 2.2
 # Tipos de corte em ciclo, alternados para nao repetir o mesmo reenquadro duas
 # vezes seguidas. `punch` corta o proprio PNG (alphaBox fechado no rosto) e
@@ -1570,7 +1556,6 @@ def _gerar_tsx_e_trechos(
     # Cortes para preto da virada de ato (<= 4 quadros): sao os unicos que
     # acendem o ImpactFlash (regra 6). Batida nenhuma escurece o quadro.
     corte_para_preto: set[int] = set()
-    sfx_seqs: list[str] = []
     atos_meta: list[dict[str, Any]] = []
     trechos: list[Trecho] = []
 
@@ -1636,6 +1621,7 @@ def _gerar_tsx_e_trechos(
         shake_rel: set[int] = set()
         primeiro_trecho_do_ato = True
 
+        ultima_variante: str | None = None
         for batida in (ato.get("batidas") or []):
             b_inicio = int(batida["inicio_frame"])
             b_fim = int(batida["fim_frame"])
@@ -1667,15 +1653,6 @@ def _gerar_tsx_e_trechos(
                 frame_sfx = int(efeito["frame"])
                 if nome == "boom" and ato_inicio <= frame_sfx < ato_fim:
                     shake_rel.add(frame_sfx - ato_inicio)
-                if 0 <= frame_sfx < total_frames:
-                    dur_sfx = min(_SFX_DURACOES.get(nome, 30), max(1, total_frames - frame_sfx))
-                    vol_sfx = _SFX_VOLUMES.get(nome, 0.55)
-                    sfx_seqs.append(
-                        f'      <Sequence from={{{frame_sfx}}} durationInFrames={{{dur_sfx}}}>\n'
-                        f'        <Audio src={{staticFile("sfx/{nome}.mp3")}} volume={{{vol_sfx}}} />\n'
-                        f"      </Sequence>"
-                    )
-
             recorte_trocado_no_fecho = False
             batida_layout = batida
             # Fecho que mostra a ameaca (revelacao/close_rosto) e intocavel:
@@ -1977,7 +1954,6 @@ def _gerar_tsx_e_trechos(
             tipos_segmento: dict[int, str] = {}
             cursor = b_inicio
             override: list[dict[str, Any]] | None = None
-            ultima_variante: str | None = None
             for frame_corte in cortes_batida:
                 if frame_corte - cursor < MARGEM_CORTE_BATIDA:
                     continue
@@ -2152,19 +2128,16 @@ def _gerar_tsx_e_trechos(
         f" fullColorFrames={{{json.dumps(sorted(corte_para_preto))}}} />"
         if usa_impact else ""
     )
-    sfx_bloco = ("\n" + "\n".join(sfx_seqs)) if sfx_seqs else ""
 
     tsx = (
         MARCA_TSX_DETERMINISTICO + "\n"
         'import React from "react";\n'
-        'import { AbsoluteFill, Audio, Sequence, staticFile } from "remotion";\n'
+        'import { AbsoluteFill, Sequence } from "remotion";\n'
         f'import {{ {", ".join(kit_imports)} }} from "./components/HorrorKit";\n\n'
         "export const Episode: React.FC = () => (\n"
         "  <AbsoluteFill>\n"
-        '    <Audio src={staticFile("sfx/drone.mp3")} volume={0.28} />\n'
         + "\n".join(blocos_atos)
         + impact_jsx
-        + sfx_bloco
         + "\n  </AbsoluteFill>\n"
         ");\n"
     )
