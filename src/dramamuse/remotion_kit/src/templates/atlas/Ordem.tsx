@@ -34,7 +34,11 @@ export const Ordem: React.FC<Props> = ({ ordem, local_s }) => {
   const { fps } = useVideoConfig();
   const linhas = quebrar(ordem.toUpperCase());
   const maior = linhas.reduce((m, l) => Math.max(m, l.length), 1);
-  const fonte = maior <= 8 ? 148 : maior <= 11 ? 118 : 96;
+  const base = maior <= 8 ? 148 : maior <= 11 ? 118 : 96;
+  // Nao deixa a ordem encostar na legenda nem estourar a largura segura.
+  const porAltura = Math.floor(660 / (linhas.length * 1.06));
+  const porLargura = Math.floor(900 / Math.max(1, maior * 0.68));
+  const fonte = Math.max(56, Math.min(base, porAltura, porLargura));
   const escala = pulso(local_s, 2.0, 0.05) * (1 + 0.02 * Math.sin((frame / fps) * 19));
   const brilho = 0.55 + 0.45 * Math.abs(Math.sin(local_s * Math.PI * 2 * 2.0));
 
@@ -44,7 +48,7 @@ export const Ordem: React.FC<Props> = ({ ordem, local_s }) => {
         position: "absolute",
         left: 64,
         right: 64,
-        top: "45%",
+        top: "27%",
         display: "flex",
         flexDirection: "column",
         alignItems: "center",

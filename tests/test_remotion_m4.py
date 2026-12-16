@@ -3915,8 +3915,8 @@ def test_gerar_tsx_deterministico_cobre_composicoes_componentes_e_piloto(tmp_pat
     assert 'from "remotion"' in tsx
     assert 'from "./components/HorrorKit"' in tsx
     assert "export const Episode: React.FC = () => (" in tsx
-    assert 'staticFile("sfx/drone.mp3")' in tsx
-    assert 'staticFile("sfx/boom.mp3")' in tsx
+    assert "sfx/" not in tsx
+    assert "<Audio " not in tsx
     for componente in (
         "<Stage",
         "<KineticTitle",

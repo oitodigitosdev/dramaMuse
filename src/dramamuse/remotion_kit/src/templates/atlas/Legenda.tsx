@@ -6,10 +6,10 @@ type Props = { palavras: PalavraAtlas[] };
 
 const fontePorPalavra = (palavra: string): number => {
   const n = palavra.length;
-  if (n <= 6) return 148;
-  if (n <= 9) return 124;
-  if (n <= 13) return 100;
-  return 80;
+  const base = n <= 6 ? 148 : n <= 9 ? 124 : n <= 13 ? 100 : n <= 18 ? 80 : 62;
+  // Limita pela largura util (952 px) para nao colidir com as bordas.
+  const porLargura = Math.floor(952 / Math.max(1, n * 0.68));
+  return Math.max(48, Math.min(base, porLargura));
 };
 
 /** Legenda grande, uma palavra por vez, com pop de entrada. */

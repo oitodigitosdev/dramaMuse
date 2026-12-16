@@ -219,3 +219,85 @@ def test_system_do_piloto_nao_pede_abertura_generica():
     assert "at most ten words" in sistema
     assert "come after a concrete statement" in sistema
     assert "no new entity after the midpoint" in sistema
+
+
+_CONTRADICOES_FRAME_ZERO = (
+    "creature on screen",
+    "five creatures in frame 0",
+    "both creatures in frame 0",
+    "the creature visible",
+    "mosaic",
+    "two creatures",
+    "creature visible",
+    "Put the creature named",
+    "Put one named fighter",
+    "holds the creature",
+)
+
+
+@pytest.mark.parametrize("nome", sorted(ESCOLHAS), ids=sorted(ESCOLHAS))
+def test_pilotos_trocam_criatura_no_frame_zero_por_pista_fisica_nomeada(nome):
+    prompt = _prompt(ESCOLHAS[nome])
+    for trecho in _CONTRADICOES_FRAME_ZERO:
+        assert trecho not in prompt, (nome, trecho)
+    assert "concrete physical clue" in prompt
+    assert "Fire Snake tracks" in prompt
+    assert "use the exact creature name" in prompt
+    assert "no visible body" in prompt
+    assert "Show each creature only after its spoken presentation" in prompt
+
+
+def test_catalogo_nao_pede_mosaico_nem_criaturas_visiveis_no_frame_zero():
+    for template in registro.CATALOGO:
+        if template.id == "espelho":
+            continue
+        texto = " ".join(template.batidas).casefold()
+        for trecho in ("criatura na tela", "mosaico", "duas criaturas",
+                       "criatura visivel", "criaturas no frame 0"):
+            assert trecho not in texto, (template.id, trecho)
+        assert "pista fisica concreta" in texto
+        assert "apresentacao falada" in texto
+
+
+def test_roleta_aguarda_o_giro_antes_de_mostrar_a_criatura():
+    formato = registro.formato_para_prompt(
+        ESCOLHAS["r1_would_you"], template_video="roleta")
+    prompt = llm_prompt._prompt_usuario_en(
+        "El Silbon", EN_FOLCLORE, template_video="roleta", formato=formato)
+    assert "Wait for the wheel spin before showing the creature" in prompt
+    assert "only the named creature's concrete physical clue" in prompt
+    assert "after its spoken presentation" in prompt
+    assert "creature on screen" not in prompt
+
+
+def test_t1_usa_pista_fisica_e_nao_criatura_visivel_no_frame_zero():
+    prompt = llm_prompt._prompt_avulso("A ferry at midnight", EN_FOLCLORE)
+    assert "threat visible in frame 0" not in prompt
+    assert "concrete physical clue" in prompt
+    assert "show the creature body only after its spoken presentation" in prompt
+
+
+@pytest.mark.parametrize("nome", sorted(ESCOLHAS), ids=sorted(ESCOLHAS))
+def test_fluxo_real_usa_prompt_do_formato_e_pista_nomeada(
+        nome, monkeypatch, perfil_en):
+    mensagens = _capturar(monkeypatch)
+    with pytest.raises(_Parar):
+        llm.gerar_roteiro("El Silbon", roteiro_template=ESCOLHAS[nome])
+    sistema, usuario = mensagens[0][0]["content"], mensagens[0][1]["content"]
+    formato = registro.formato_para_prompt(ESCOLHAS[nome])
+    assert sistema == llm_prompt.SYSTEM_EN_PILOTO
+    assert f"FORMAT {formato['nome']} ({formato['template']} v{formato['versao']})" in usuario
+    assert llm_prompt._REGRA_PISTA_QUADRO_ZERO in usuario
+    assert "Fire Snake tracks" in usuario
+
+
+def test_fluxo_real_da_roleta_usa_a_espera_pelo_giro(monkeypatch, perfil_en):
+    mensagens = _capturar(monkeypatch)
+    with pytest.raises(_Parar):
+        llm.gerar_roteiro(
+            "El Silbon", roteiro_template=ESCOLHAS["r1_would_you"],
+            template_video="roleta")
+    sistema, usuario = mensagens[0][0]["content"], mensagens[0][1]["content"]
+    assert sistema == llm_prompt.SYSTEM_EN_PILOTO
+    assert "Wait for the wheel spin before showing the creature" in usuario
+    assert llm_prompt._REGRA_PISTA_QUADRO_ZERO in usuario

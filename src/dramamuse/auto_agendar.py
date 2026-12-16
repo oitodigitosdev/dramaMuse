@@ -199,7 +199,7 @@ def _remover(caminho: Path) -> None:
 
 
 def _estado_espera(pasta: str, out: str) -> tuple[str, int, int] | None:
-    """Motivo da espera (`fallback_ffmpeg`/`liberacoes_pendentes`) ou None."""
+    """Espera por fallback, liberações pendentes ou revisão visual."""
     minimo = minimo_liberacoes()
     dados = ler_liberacoes(out)
     renderer = renderer_de(pasta)
@@ -208,6 +208,11 @@ def _estado_espera(pasta: str, out: str) -> tuple[str, int, int] | None:
     seguidas = _seguidas_de(dados, renderer)
     if minimo > 0 and seguidas < minimo:
         return "liberacoes_pendentes", seguidas, minimo
+    if renderer in ("remotion_t2", "remotion_t5"):
+        manifesto = _ler_json(os.path.join(pasta, "manifesto.json"))
+        metricas = manifesto.get("metricas") or {}
+        if metricas.get("estilo_aprovado") is False:
+            return "revisao_visual", seguidas, minimo
     return None
 
 

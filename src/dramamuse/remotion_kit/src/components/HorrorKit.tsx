@@ -755,8 +755,13 @@ export const CutoutSticker: React.FC<{
   let offsetY = 0;
   let scale = 1;
 
-  const floatY = Math.sin(localFrame * 0.08) * floatAmp;
-  const subtleRot = rotateDeg + Math.sin(localFrame * 0.045) * 1.4;
+  // Camera/ondulacao no tempo do ato, nao no tempo local da Sequence (que
+  // zera a cada corte/batida e fazia o recorte pular no corte e no FLIP).
+  const tempoCamera = cameraFrames && cameraFrames > 0
+    ? cameraStart + frame
+    : localFrame;
+  const floatY = Math.sin(tempoCamera * 0.08) * floatAmp;
+  const subtleRot = rotateDeg + Math.sin(tempoCamera * 0.045) * 1.4;
   // Regra 6: o recorte nunca nasce invisivel no primeiro quadro da batida
   // (o filtro do contact sheet cai justamente ali e lia "plano vazio").
   const opacity = 1;
@@ -845,7 +850,7 @@ export const CutoutSticker: React.FC<{
 
   // Regra 11: aproximacao lenta por ato (1.00 -> 1.04); o fundo usa 1.02.
   const zoom = cameraFrames && cameraFrames > 0
-    ? interpolate(cameraStart + localFrame, [0, cameraFrames], [1, CAMERA_ZOOM_MAX], {
+    ? interpolate(tempoCamera, [0, cameraFrames], [1, CAMERA_ZOOM_MAX], {
         extrapolateLeft: "clamp",
         extrapolateRight: "clamp",
         easing: Easing.out(Easing.quad),
