@@ -5182,3 +5182,156 @@ def test_escolher_render_short_propaga_orcamento_esgotado_sem_ffmpeg(monkeypatch
             tentar_ffmpeg=lambda: chamadas.append("ffmpeg"),
         )
     assert chamadas == []
+
+
+# --- coerencia visual do T1 deterministico (dossie/avulso) ------------------
+
+def test_prompt_do_plano_traz_personagens_e_acao_das_cenas(tmp_path, monkeypatch):
+    capturado: dict = {}
+
+    def fake_m4(mensagens, key, **kwargs):
+        capturado["mensagens"] = mensagens
+        return json.dumps(_plano_valido()), {"finish_reason": "stop"}
+
+    roteiro = {
+        "titulo": "The Quiet Landing",
+        "cenas": [
+            {
+                "fala": "She jabbed at the jam with the boat pole.",
+                "imagens": [
+                    {
+                        "ancora": 0.0,
+                        "descricao": "Din slides down the tilting deck and jams his elbow around a bench leg",
+                        "personagens": "Din (41, adult), shaved head, black collared shirt",
+                        "enquadramento": "Deck-level medium shot",
+                    },
+                ],
+            },
+            {
+                "fala": "Mira pulled her rigging knife and struck through Lina's name.",
+                "imagens": [
+                    {
+                        "ancora": 0.0,
+                        "descricao": "Mira draws her rigging knife through Lina's name while Lina lifts her chin",
+                        "personagens": "Mira, 34, Lina, 29",
+                        "enquadramento": "Close foreground",
+                    },
+                ],
+            },
+        ],
+    }
+    monkeypatch.setattr(remotion_m4, "_chamar_m4_api", fake_m4)
+    remotion_m4.gerar_plano_visual(roteiro, [], 360, "chave", pasta=tmp_path)
+
+    system = capturado["mensagens"][0]["content"]
+    user = capturado["mensagens"][1]["content"]
+    assert "THE THREAT IS THE PROTAGONIST" not in system
+    assert "HUMAN CHARACTERS DRIVE THE ACTION" in system
+    assert "main cutout" in system and "protagonist" in system
+    assert "revelacao" in system and "LAST beat of the LAST act" in system
+    assert "white background" in system
+    # o diretor recebe quem age e a aparencia do elenco, nao so a fala
+    assert "Din slides down the tilting deck" in user
+    assert "Mira, 34, Lina, 29" in user
+    assert "Deck-level medium shot" in user
+
+    # o prompt do modo LLM tambem leva as cenas completas
+    plano = _plano_valido()
+    sys_llm, usr_llm = remotion_m4._montar_prompts_m4(
+        roteiro, [], [{"id": "sujeito_0", "kind": "cutout",
+                       "file": "assets/sujeito_0.png"}],
+        plano, 360, "// kit", False,
+    )
+    assert "Din slides down the tilting deck" in usr_llm
+    assert "Mira, 34, Lina, 29" in usr_llm
+
+
+def test_descarte_de_protagonista_nao_promove_a_ameaca_no_lugar(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    # penultima batida = acao final antes da revelacao (sujeito_1, nao-ameaca)
+    batida = plano["atos"][-1]["batidas"][0]
+    assert batida["recorte"] == "sujeito_1"
+    assert batida["escala"] == "hero"
+
+    def fake_gerar(prompt, destino, aspect):
+        if destino.name == "recorte-sujeito_1.png":
+            raise RuntimeError("filtro do image-01")
+        if destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    remotion_m4.preparar_assets_plano_visual(
+        tmp_path / "episodio", plano, tmp_path / "public", capa=None,
+    )
+    ameacas = {
+        item["id"] for item in plano["recortes"] if item.get("ameaca") is True
+    }
+    assert batida["recorte"] not in ameacas, "criatura substituiu o protagonista"
+    assert batida["recorte"] in {"sujeito_0", "sujeito_1", "sujeito_2", "sujeito_3", "sujeito_4"}
+    assert batida["recorte"] != "sujeito_1"
+    fecho = plano["atos"][-1]["batidas"][-1]
+    assert fecho["recorte"] == "sujeito_4"
+    assert fecho["escala"] == "hero"
+
+
+def test_recorte_branco_vazio_e_regenerado_uma_vez_e_descartado(tmp_path, monkeypatch):
+    plano = _plano_valido()
+    branco = "sujeito_1"
+    chamadas: list[Path] = []
+
+    def fake_gerar(prompt, destino, aspect):
+        chamadas.append(Path(destino))
+        if destino.name == f"recorte-{branco}.png":
+            Image.new("RGB", (64, 64), (255, 255, 255)).save(destino)
+        elif destino.name.startswith("recorte-"):
+            _imagem_sujeito(destino, 64)
+        else:
+            Image.new("RGB", (72, 128), (12, 10, 8)).save(destino)
+
+    monkeypatch.setattr(remotion_m4, "_gerar_imagem_minimax", fake_gerar)
+    pasta = tmp_path / "episodio"
+    manifest, _ = remotion_m4.preparar_assets_plano_visual(
+        pasta, plano, tmp_path / "public", capa=None,
+    )
+    assert sum(1 for p in chamadas if p.name == f"recorte-{branco}.png") == 2
+    assert branco not in {item["id"] for item in manifest}
+    assert not (pasta / f"recorte-{branco}.png").exists()
+    assert not (tmp_path / "public" / "assets" / f"{branco}.png").exists()
+    assert branco not in {r["id"] for r in plano["recortes"]}
+
+
+def test_tsx_fecho_de_protagonista_nao_e_trocado_pela_ameaca_da_abertura():
+    plano = {
+        "recortes": [
+            {"id": "heroina", "ameaca": False},
+            {"id": "criatura", "ameaca": True, "pose": "espreitando"},
+        ],
+        "fundos": [],
+        "atos": [{
+            "inicio_frame": 0, "fim_frame": 240, "paleta": "noir",
+            "fundo_id": None, "titulo": "",
+            "batidas": [
+                {**_batida(0, 120, "criatura", entrada="slam"),
+                 "composicao": "solo_close"},
+                {**_batida(120, 240, "heroina", entrada="zoom"),
+                 "composicao": "solo_close"},
+            ],
+        }],
+    }
+    assets = [
+        {"id": "heroina", "kind": "cutout", "file": "assets/heroina.png",
+         "w": 512, "h": 640},
+        {"id": "criatura", "kind": "cutout", "file": "assets/criatura.png",
+         "w": 512, "h": 640},
+    ]
+    tsx = remotion_m4.gerar_tsx_deterministico(plano, assets, 240)
+    # dois cutouts: abertura (criatura) e fecho (protagonista); o fecho nao
+    # herda o recorte da criatura do primeiro plano.
+    import re as _re
+    blocos = _re.findall(r"<CutoutSticker\n(.*?)\n\s*/>", tsx, _re.S)
+    assert len(blocos) == 2
+    assert 'src={"assets/criatura.png"}' in blocos[0]
+    assert 'src={"assets/heroina.png"}' in blocos[-1]
+    assert 'src={"assets/criatura.png"}' not in blocos[-1]
