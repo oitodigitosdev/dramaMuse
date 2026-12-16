@@ -605,17 +605,48 @@ def feedback_duracao(palavras: int, duracao: float, ct=None) -> str:
             "e responda so o JSON completo.")
 
 
+_PAYOFF_FECHAMENTO_RE = re.compile(
+    r"\b(?:payoff|fechamento|fecho|closing|ending|desfecho|resolution|resolucao|"
+    r"conclusion|conclusao|final)\b",
+    re.IGNORECASE)
+
+_ORIENTACAO_PAYOFF_EN = (
+    "Concrete fix for a weak payoff: make the final scenes resolve the central "
+    "mystery through a visible action or reveal that pays off the opening setup, "
+    "instead of explaining it away. Concrete fix for a weak closing: end on a new "
+    "present threat or a sharp unsettling ambiguity tied to the opening loop, with "
+    "the last spoken line landing as a clear hook, not a mechanical repeat or summary."
+)
+_ORIENTACAO_PAYOFF_PT = (
+    "Orientacao concreta para payoff fraco: faca as ultimas cenas resolverem o "
+    "misterio central com uma acao ou revelacao visivel que pague a preparacao da "
+    "abertura, em vez de apenas explicar. Orientacao concreta para fechamento fraco: "
+    "termine com uma ameaca nova e presente ou uma ambiguidade inquietante ligada ao "
+    "inicio, com a ultima fala fechando como gancho claro, sem repeticao mecanica "
+    "nem resumo."
+)
+
+
+def _pede_orientacao_payoff(motivo: str) -> bool:
+    normalizado = _sem_acento(motivo or "")
+    return bool(_PAYOFF_FECHAMENTO_RE.search(normalizado))
+
+
 def feedback_qualidade(nota: float, motivo: str, ct=None) -> str:
     """Pedido de reescrita quando o Jev reprova o roteiro pronto (corte 8/10)."""
     ct = ct or perfil_ativo()
     if ct.tomadas:
         motivo = (motivo or "below cut").strip() or "below cut"
+        orientacao = (f" {_ORIENTACAO_PAYOFF_EN}"
+                      if _pede_orientacao_payoff(motivo) else "")
         return (f"The quality judge scored this script {nota:.1f}/10 (minimum 8). "
-                f"Reason: {motivo}. Rewrite the story fixing that, keep every rule, "
-                "and reply with the complete JSON only.")
+                f"Reason: {motivo}.{orientacao} Rewrite the story fixing that, keep "
+                "every rule, and reply with the complete JSON only.")
     motivo = (motivo or "abaixo do corte").strip() or "abaixo do corte"
+    orientacao = (f" {_ORIENTACAO_PAYOFF_PT}"
+                  if _pede_orientacao_payoff(motivo) else "")
     return (f"O juiz de qualidade deu {nota:.1f}/10 a este roteiro (minimo 8). "
-            f"Motivo: {motivo}. Reescreva a historia corrigindo esse ponto, "
+            f"Motivo: {motivo}.{orientacao} Reescreva a historia corrigindo esse ponto, "
             "mantenha todas as regras, e responda so o JSON completo.")
 
 
