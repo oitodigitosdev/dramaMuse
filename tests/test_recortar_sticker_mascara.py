@@ -167,6 +167,64 @@ def test_mascara_preserva_vestido_branco_na_borda_inferior_entre_tracos(tmp_path
     )
 
 
+def test_mascara_restaura_vestido_com_buraco_aberto_e_preserva_vaos(tmp_path):
+    w, h = 180, 180
+    fundo = (253, 253, 253, 255)
+    escuro = (35, 35, 35, 255)
+    vestido = (252, 255, 241, 255)
+    img = Image.new("RGBA", (w, h), fundo)
+    pix = img.load()
+    alfa = Image.new("L", (w, h), 0)
+    ap = alfa.load()
+
+    # Bracos laterais com apoio de alfa, separados do vestido por vao de fundo.
+    for x0, x1 in ((12, 21), (159, 168)):
+        for y in range(20, 171):
+            for x in range(x0, x1):
+                pix[x, y] = escuro
+                ap[x, y] = 255
+    # Contornos quase verticais do vestido, persistentes e com alfa.
+    for x0, x1 in ((45, 54), (126, 135)):
+        for y in range(20, h):
+            for x in range(x0, x1):
+                pix[x, y] = escuro
+                ap[x, y] = 255
+    for y in range(20, h):
+        for x in range(54, 126):
+            pix[x, y] = vestido
+            ap[x, y] = 255
+    # Buraco de alfa no vestido aberto para o exterior pela borda de baixo.
+    for y in range(70, h):
+        for x in range(70, 111):
+            ap[x, y] = 0
+
+    origem = tmp_path / "bruto.png"
+    img.save(origem)
+    caminho_alfa = tmp_path / "alfa.png"
+    _salvar_alfa_rgba(caminho_alfa, alfa)
+
+    destino = tmp_path / "sticker.png"
+    remotion_m4.recortar_sticker(
+        origem, destino, borda_px=0, mascara=caminho_alfa,
+    )
+    with Image.open(destino) as out:
+        rgba = out.convert("RGBA")
+    largura, altura = rgba.size
+    opacos = [
+        rgba.getpixel((x, y))
+        for y in range(altura)
+        for x in range(largura)
+        if rgba.getpixel((x, y))[3] >= 128
+    ]
+    assert sum(1 for p in opacos if p[:3] == vestido[:3]) >= 1500, (
+        "vestido off-white perdido pelo alfa deveria voltar entre os contornos"
+    )
+    assert sum(1 for p in opacos if p[:3] == fundo[:3]) == 0, (
+        "fundo puro e vaos entre bracos nao podem ser recuperados"
+    )
+    assert sum(1 for p in opacos if p[:3] == escuro[:3]) >= 500
+
+
 def test_mascara_so_com_fundo_externo_levanta_value_error(tmp_path):
     origem = tmp_path / "bruto.png"
     Image.new("RGBA", (40, 40), (250, 250, 250, 255)).save(origem)

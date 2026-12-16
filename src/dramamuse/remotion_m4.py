@@ -1217,6 +1217,120 @@ def _limitar_mascara_fundo_externo(img: Image.Image, mascara: Image.Image) -> Im
     return Image.frombytes("L", (w, h), bytes(dados))
 
 
+def _restaurar_claro_entre_contornos_verticais(
+    img: Image.Image, mascara: Image.Image,
+) -> Image.Image:
+    """Devolve ao sujeito claros que o alfa do BiRefNet deixou vazarem.
+
+    Em roupas off-white o BiRefNet as vezes abre buracos abertos para fora e
+    apaga partes claras entre os tracos escuros da gravura. Aqui um claro do
+    original (fora do fundo quase branco/neutro) so volta quando esta entre
+    dois contornos quase verticais persistentes com apoio do alfa: procura
+    pixeis escuros ancorados no alfa (dx <= 2), mede a persistencia vertical
+    numa janela e preenche, linha a linha, os claros perdidos entre contornos
+    consecutivos. Fundo puro, vaos entre bracos e a saia branca inventada na
+    Lina ficam de fora pelo criterio de cor; mascara vazia nao e recuperada.
+    """
+    if mascara.getbbox() is None:
+        return mascara
+    w, h = img.size
+    pix = img.load()
+    dados_originais = mascara.tobytes()
+    suporte = bytearray(1 if v >= 128 else 0 for v in dados_originais)
+
+    def _escuro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return (r + g + b) < 160 * 3
+
+    def _claro_do_sujeito(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        if min(r, g, b) < 216 or (max(r, g, b) - min(r, g, b)) > 30:
+            return False
+        # Fundo quase branco e antialias neutro claro da borda nao sao
+        # roupa clara: o vestido off-white tem matiz perceptivel.
+        spread = max(r, g, b) - min(r, g, b)
+        if spread <= 8 and min(r, g, b) >= 180:
+            return False
+        return True
+
+    def _fundo_estrito(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 3
+
+    # Traco escuro com apoio do alfa por perto (mesma linha, +-2 px).
+    ancorado = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        for x in range(w):
+            if not _escuro(x, y):
+                continue
+            for xx in range(max(0, x - 2), min(w, x + 3)):
+                if suporte[base + xx]:
+                    ancorado[base + x] = 1
+                    break
+
+    # Projecao horizontal +-2 px para tolerar traco quase vertical serrilhado.
+    por_linha = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        for x in range(w):
+            for xx in range(max(0, x - 2), min(w, x + 3)):
+                if ancorado[base + xx]:
+                    por_linha[base + x] = 1
+                    break
+
+    prefixo = [0] * ((h + 1) * w)
+    for y in range(h):
+        base = y * w
+        base_atual = (y + 1) * w
+        for x in range(w):
+            prefixo[base_atual + x] = prefixo[base + x] + por_linha[base + x]
+
+    raio = max(8, min(24, min(w, h) // 24))
+    contorno = bytearray(w * h)
+    for y in range(h):
+        inicio = max(0, y - raio)
+        fim = min(h, y + raio + 1)
+        minimo = (fim - inicio) * 0.65
+        base = y * w
+        for x in range(w):
+            if not ancorado[base + x]:
+                continue
+            if prefixo[fim * w + x] - prefixo[inicio * w + x] >= minimo:
+                contorno[base + x] = 1
+
+    restaurado = bytearray(dados_originais)
+    for y in range(h):
+        base = y * w
+        esquerda: int | None = None
+        for x in range(w):
+            if not contorno[base + x]:
+                continue
+            if esquerda is not None:
+                for xx in range(esquerda + 1, x):
+                    if not suporte[base + xx] and _claro_do_sujeito(xx, y):
+                        restaurado[base + xx] = 255
+            esquerda = x
+    # Fecha micro-vaos horizontais (1-2 px) de antialias entre tracos ja
+    # opacos: sem isso a abertura da limpeza de alfa corta a roupa restaurada.
+    # Fundo quase puro fica de fora para nao ligar vaos entre dedos/bracos.
+    for y in range(h):
+        base = y * w
+        x = 0
+        while x < w:
+            if restaurado[base + x] >= 128:
+                x += 1
+                continue
+            inicio = x
+            while x < w and restaurado[base + x] < 128:
+                x += 1
+            if inicio > 0 and x < w and (x - inicio) <= 2:
+                if not any(_fundo_estrito(xx, y) for xx in range(inicio, x)):
+                    for xx in range(inicio, x):
+                        restaurado[base + xx] = 255
+    return Image.frombytes("L", (w, h), bytes(restaurado))
+
+
 def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
     """Flood-fill nas bordas claras: mascara L com brancos internos preservados."""
     w, h = img.size
@@ -1283,6 +1397,8 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
             # Mascara binarizada no limiar 128 (ou so fundo externo) saiu
             # vazia: o chamador cai no flood-fill e apaga o cache -alfa.
             raise ValueError("mascara de alfa vazia no limiar da remocao de fundo")
+        # Corrige buracos abertos de roupa clara em mascaras com sujeito.
+        fg_mask = _restaurar_claro_entre_contornos_verticais(img, fg_mask)
     else:
         fg_mask = _mascara_fundo_branco(img)
     fg_mask = _limpar_mascara_alfa(fg_mask)
