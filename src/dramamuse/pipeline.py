@@ -19,6 +19,7 @@ from typing import TypedDict
 
 from . import abertura
 from . import alinhamento
+from . import plano_causal
 from . import custo
 from . import imagens_episodio
 from . import legenda
@@ -1501,6 +1502,16 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     # Abertura: roteiro novo do en_folclore. O dry-run nao passa por esses portoes.
     avulso = bool(ct.tomadas)
     gate_local = ct.tomadas and not dry_run and (roteiro_avulso is None or formato is not None)
+    # E1: plano causal so na geracao nova inventada EN (via real, sem avulso
+    # legado/modelado/dry-run). Reusa as correcoes do portao local, antes do Jev.
+    gate_e1 = bool(ct.tomadas and not dry_run and roteiro_avulso is None)
+    historico_e1: dict[str, list] = {}
+
+    def _historico_e1() -> list:
+        if "v" not in historico_e1:
+            historico_e1["v"] = plano_causal.carregar_historico(
+                os.path.dirname(os.path.abspath(pasta)), pasta)
+        return historico_e1["v"]
 
     def _contexto_jev() -> str:
         return _continuidade_da_pasta(pasta)
@@ -1538,6 +1549,10 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
             # Sem formato (espelho novo) tambem: `problemas_e0` com
             # `formato=None` so soma idioma/composicao, antes do Jev.
             problemas += problemas_e0(dados, template, formato, ct)
+            if gate_e1:
+                problemas += plano_causal.validar_plano_causal(
+                    dados, formato=formato, template_video=template,
+                    historico=_historico_e1())
             gancho = dados.get("gancho_tela")
             texto_gancho = (str(gancho.get("texto") or "").strip()
                             if isinstance(gancho, dict)
