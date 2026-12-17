@@ -7,6 +7,7 @@ com `HOME` temporario e `systemd-run`/`npm` de mentira no `PATH`.
 """
 from __future__ import annotations
 
+import json
 import shlex
 import subprocess
 from pathlib import Path
@@ -235,6 +236,160 @@ def test_script_preparar_deps_pc_nao_publica_cache_quando_npm_falha(tmp_path):
     # sem carimbo e sem diretorio publicado: a proxima tentativa tenta de novo
     assert not deps.exists()
     assert list(deps.parent.glob("*.tmp.*")) == []
+
+
+# --- fronteira E0: props de kit conhecido antes de qualquer sonda ---------
+
+def _kit(work: Path, nome: str, props: dict) -> None:
+    pasta = work / "public" / nome
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "props.json").write_text(json.dumps(props), encoding="utf-8")
+
+
+def _cenas_com_marcas(pares, duracao: float) -> dict:
+    cenas, palavras = [], []
+    for i, (tipo, texto) in enumerate(pares):
+        ini = duracao * i / len(pares)
+        fim = duracao * (i + 1) / len(pares)
+        cenas.append({"tipo": tipo, "inicio_s": round(ini, 3),
+                      "fim_s": round(fim, 3)})
+        nomes = texto.split()
+        for j, nome in enumerate(nomes):
+            palavras.append({
+                "palavra": nome,
+                "inicio_s": round(ini + (fim - ini) * j / len(nomes), 3),
+                "fim_s": round(ini + (fim - ini) * (j + 1) / len(nomes) - 0.05, 3),
+            })
+    return {"cenas": cenas, "palavras": palavras}
+
+
+def _props_ficha(duracao: float, *, ultima: str | None = None,
+                 pergunta: str = "Would you have survived?") -> dict:
+    props = _cenas_com_marcas([
+        ("abertura", "Fire coils around your boots. Would you survive this?"),
+        ("ficha", "It is the Fire Snake of the cane fields."),
+        ("sinais", "It hunts by heat. Blue footprints glow."),
+        ("regra", "Leave both boots behind. Never step off the cold stones."),
+        ("pergunta", ultima or "At the gate you jump. Would you have survived?"),
+    ], duracao)
+    props.update({"titulo": "The Fire Snake",
+                  "regra": "Never step off the cold stones.",
+                  "pergunta": pergunta})
+    return props
+
+
+def _props_atlas(duracao: float, *, abertura: str) -> dict:
+    props = _cenas_com_marcas([
+        ("abertura", abertura),
+        ("sinal", "A whistle spins in the dust."),
+        ("lenda", "You hear your brother calling from the porch."),
+        ("lenda", "He calls back and nothing comes out."),
+        ("lenda", "His voice begs you closer."),
+        ("ordem", "Throw the rope. DO NOT ANSWER WITH YOUR NAME."),
+        ("fecho", "The rope tightens."),
+    ], duracao)
+    props.update({"duracao_s": duracao, "pais": "Brazil",
+                  "sinal": "a whistle in the dust",
+                  "ordem": "DO NOT ANSWER WITH YOUR NAME"})
+    return props
+
+
+def test_executar_render_recusa_kit_invalido_antes_de_sondar_ou_apagar(tmp_path):
+    work = tmp_path / "ws"
+    work.mkdir()
+    _kit(work, "ficha", _props_ficha(138.2))  # replica T3B: fora de 55-75s
+    saida = tmp_path / "raw.mp4"
+    saida.write_bytes(b"antigo")
+    sondas: list[str] = []
+
+    def sonda(*_a, **_k):
+        sondas.append("sonda")
+        return False
+
+    with pytest.raises(ValueError, match="props antes do render"):
+        rex.executar_render(work, saida, pc_ligado_fn=sonda, instabox_fn=sonda)
+
+    assert sondas == []
+    assert saida.read_bytes() == b"antigo"
+
+
+def test_executar_render_kit_valido_segue_para_o_executor(tmp_path, monkeypatch):
+    work = tmp_path / "ws"
+    work.mkdir()
+    _kit(work, "ficha", _props_ficha(65.0))
+    saida = tmp_path / "raw.mp4"
+
+    def local(work_dir, saida_, _timeout):
+        saida_.write_bytes(b"mp4")
+        return 2
+
+    monkeypatch.setitem(rex._EXECUTORES, "local", local)
+    meta = rex.executar_render(
+        work, saida, env={}, pc_ligado_fn=lambda: False,
+        instabox_fn=lambda: False)
+    assert meta["render_executor"] == "local"
+    assert saida.read_bytes() == b"mp4"
+
+
+def test_executar_render_recusa_t3c_e_t4c_replicas_antes_de_sondar(tmp_path):
+    # T3C: duracao na faixa, pergunta do cartao fora da ultima cena.
+    work = tmp_path / "ws-t3c"
+    work.mkdir()
+    _kit(work, "ficha", _props_ficha(
+        61.5, ultima="Tie one tight knot. THE ROPE TIGHTENS.",
+        pergunta="Would you untie the knot?"))
+    sondas: list[str] = []
+
+    def sonda(*_a, **_k):
+        sondas.append("sonda")
+        return False
+
+    with pytest.raises(ValueError, match="ultima cena"):
+        rex.executar_render(work, tmp_path / "raw.mp4",
+                            pc_ligado_fn=sonda, instabox_fn=sonda)
+    # T4C: ordem so na fala de ordem, nunca na abertura.
+    work = tmp_path / "ws-t4c"
+    work.mkdir()
+    _kit(work, "atlas", _props_atlas(
+        71.6, abertura="Fire coils around your boots. Would you survive this?"))
+    with pytest.raises(ValueError, match="abertura"):
+        rex.executar_render(work, tmp_path / "raw.mp4",
+                            pc_ligado_fn=sonda, instabox_fn=sonda)
+    assert sondas == []
+
+
+def test_executar_render_props_explicitas_ausentes_recusa(tmp_path):
+    work = tmp_path / "ws"
+    work.mkdir()
+    saida = tmp_path / "raw.mp4"
+    saida.write_bytes(b"antigo")
+    sondas: list[str] = []
+
+    def sonda(*_a, **_k):
+        sondas.append("sonda")
+        return False
+
+    with pytest.raises(ValueError, match="props explicitas ausentes"):
+        rex.executar_render(work, saida, props="public/ficha/props.json",
+                            pc_ligado_fn=sonda, instabox_fn=sonda)
+    assert sondas == []
+    assert saida.read_bytes() == b"antigo"
+
+
+def test_executar_render_sem_kit_conhecido_mantem_caminho_t1(tmp_path, monkeypatch):
+    work = tmp_path / "ws"
+    work.mkdir()
+    saida = tmp_path / "raw.mp4"
+
+    def local(work_dir, saida_, _timeout):
+        saida_.write_bytes(b"mp4")
+        return 2
+
+    monkeypatch.setitem(rex._EXECUTORES, "local", local)
+    meta = rex.executar_render(
+        work, saida, env={}, pc_ligado_fn=lambda: False,
+        instabox_fn=lambda: False)
+    assert meta["render_executor"] == "local"
 
 
 if __name__ == "__main__":  # pragma: no cover
