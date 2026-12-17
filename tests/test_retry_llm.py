@@ -132,3 +132,30 @@ def test_json_ilegivel_uma_chamada_sem_retry(monkeypatch):
 
     assert len(chamadas) == 1
     assert dormidas == []
+
+
+def test_codex_vazio_respeita_orcamento_esgotado(monkeypatch):
+    from dramamuse.custo import OrcamentoEsgotado
+
+    chamadas, dormidas = _preparar(
+        monkeypatch, [llm.CodexSemConteudo("vazio"), OrcamentoEsgotado("limite")])
+
+    with pytest.raises(OrcamentoEsgotado):
+        llm.gerar_roteiro("tema", dry_run=False)
+
+    assert len(chamadas) == 2
+    assert dormidas == [1]
+
+
+def test_codex_vazio_tem_no_maximo_uma_repeticao(monkeypatch):
+    cfg = llm.ConfigLLM("https://fixture.invalid", "unico", "fake", "medium", 100, "unico")
+    monkeypatch.setattr(llm, "_cadeia_llm", lambda: [cfg])
+    chamadas, dormidas = _preparar(
+        monkeypatch, [llm.CodexSemConteudo("vazio"), llm.CodexSemConteudo("vazio"),
+                      _roteiro()])
+
+    with pytest.raises(llm.TransitorioEsgotado, match="apos 2 tentativas"):
+        llm.gerar_roteiro("tema", dry_run=False)
+
+    assert len(chamadas) == 2
+    assert dormidas == [1]

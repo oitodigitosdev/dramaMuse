@@ -67,6 +67,32 @@ def test_motivo_en_gancho_e_qualidade_combinados_e_feedback_qualidade(monkeypatc
     assert 'Motivo: abaixo do corte.' in vazio_pt
 
 
+def test_feedback_qualidade_orienta_payoff_fraco_sem_mudar_nota_ou_tentativas():
+    from dramamuse import llm, pipeline
+    from dramamuse.contrato import PT_40S
+
+    texto_en = llm.feedback_qualidade(
+        7.2, 'acceptable: one mystery, payoff still loose', EN_FOLCLORE)
+    assert '7.2/10 (minimum 8)' in texto_en
+    assert 'Reason: acceptable: one mystery, payoff still loose.' in texto_en
+    assert 'Concrete fix for a weak payoff' in texto_en
+    assert 'Concrete fix for a weak closing' in texto_en
+    assert 'last spoken line' in texto_en
+    assert 'complete JSON only' in texto_en
+
+    texto_pt = llm.feedback_qualidade(
+        6.8, 'fechamento fraco e payoff solto', PT_40S)
+    assert '6.8/10 a este roteiro (minimo 8)' in texto_pt
+    assert 'Orientacao concreta para payoff fraco' in texto_pt
+    assert 'Orientacao concreta para fechamento fraco' in texto_pt
+    assert 'ultima fala' in texto_pt
+    assert 'JSON completo' in texto_pt
+
+    sem = llm.feedback_qualidade(6.5, 'generic with no tension', EN_FOLCLORE)
+    assert 'Concrete fix for a weak payoff' not in sem
+    assert pipeline.MAX_CORRECOES == 2
+
+
 def test_ep01_fora_da_faixa_segue_ao_jev(monkeypatch):
     import json
     from pathlib import Path

@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import codecs
 import json
 import os
 import re
@@ -99,6 +100,10 @@ class TransitorioEsgotado(RuntimeError):
     """As tentativas HTTP transitorias acabaram: o roteiro nao foi escrito."""
 
 
+class CodexSemConteudo(RuntimeError):
+    """`response.completed` bem-sucedido veio vazio: transitorio raro, 1 repeticao."""
+
+
 class TokenCodexExpirado(RuntimeError):
     """Login do Codex vencido ou recusado; quem renova e o Codex CLI."""
 
@@ -110,10 +115,11 @@ def _status_http(erro: BaseException) -> int | None:
 
 
 def _transitorio(erro: BaseException) -> bool:
-    """Timeout, conexao/chunked, erro sem status, 5xx e 429. O resto (4xx, InvalidURL, ValueError, JSON) nao."""
+    """Timeout, conexao/chunked, Codex vazio, erro sem status, 5xx e 429. O resto (4xx, InvalidURL, ValueError, JSON) nao."""
     if isinstance(erro, (requests.Timeout, TimeoutError,
                          requests.ConnectionError,
-                         requests.exceptions.ChunkedEncodingError)):
+                         requests.exceptions.ChunkedEncodingError,
+                         CodexSemConteudo)):
         return True
     if isinstance(erro, requests.HTTPError):
         status = _status_http(erro)
@@ -126,6 +132,7 @@ def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict]) -> str:
     from .custo import OrcamentoEsgotado
     from .utils import redigir
 
+    repetiu_vazio = False
     for tentativa in range(1, MAX_TENTATIVAS_HTTP + 1):
         try:
             return _chamar_llm(cfg.base, cfg.model, cfg.chave, mensagens,
@@ -137,7 +144,15 @@ def _chamar_com_retry(cfg: "ConfigLLM", mensagens: list[dict]) -> str:
             transitorio = _transitorio(erro)
             if not transitorio:
                 raise
-            if tentativa == MAX_TENTATIVAS_HTTP:
+            if isinstance(erro, CodexSemConteudo):
+                # Término bem-sucedido vazio: no máximo UMA repetição,
+                # sem consumir as 3 tentativas dos erros de transporte.
+                if repetiu_vazio or tentativa == MAX_TENTATIVAS_HTTP:
+                    raise TransitorioEsgotado(redigir(
+                        f"LLM sem resposta apos {tentativa} tentativas "
+                        f"({type(erro).__name__}: {erro})")) from erro
+                repetiu_vazio = True
+            elif tentativa == MAX_TENTATIVAS_HTTP:
                 raise TransitorioEsgotado(redigir(
                     f"LLM sem resposta apos {tentativa} tentativas "
                     f"({type(erro).__name__}: {erro})")) from erro
@@ -742,15 +757,68 @@ def _registrar_gasto(model: str, effort: str, usage) -> None:
               file=sys.stderr, flush=True)
 
 
+def _textos_output_codex(output) -> list[str]:
+    """Trechos `output_text` de um output/mensagem do backend Codex."""
+    partes = []
+    for item in output or []:
+        if not isinstance(item, dict):
+            continue
+        for conteudo in item.get("content") or []:
+            if (isinstance(conteudo, dict)
+                    and conteudo.get("type") == "output_text"
+                    and isinstance(conteudo.get("text"), str)):
+                partes.append(conteudo["text"])
+    return partes
+
+
+def _output_codex_recusado(output) -> bool:
+    """Recusa explicita da resposta (parte `refusal`), que nao deve ser retentada."""
+    for item in output or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("type") or "").lower() == "refusal":
+            return True
+        for conteudo in item.get("content") or []:
+            if not isinstance(conteudo, dict):
+                continue
+            if (str(conteudo.get("type") or "").lower() == "refusal"
+                    or conteudo.get("refusal")):
+                return True
+    return False
+
+
 def _texto_sse_codex(resposta) -> str:
-    """Texto de `response.completed` no SSE; deltas parciais nao viram roteiro."""
+    """Texto valido do SSE do Codex sem duplicar deltas.
+
+    Prioriza o output de `response.completed`; se ele vier vazio, recupera o
+    texto completo de `response.output_text.done`/`response.content_part.done`,
+    depois `response.output_item.done` e, por fim, os deltas acumulados.
+    Stream sem `response.completed`, incompleto ou recusado nunca vira roteiro.
+    """
     from .utils import iterar_http
 
-    evento, buffer, texto = "", "", ""
+    evento, buffer = "", ""
+    completado = False
+    recusado = False
+    falha = ""
+    texto_final = ""
+    deltas: dict[tuple[int, int], str] = {}
+    feitos: dict[tuple[int, int], str] = {}
+    itens: dict[tuple[int, int], str] = {}
+
+    def indice(dado: dict, nome: str) -> int:
+        valor = dado.get(nome)
+        return valor if isinstance(valor, int) and not isinstance(valor, bool) else 0
+
+    def chave(dado: dict) -> tuple[int, int]:
+        return indice(dado, "output_index"), indice(dado, "content_index")
 
     def consumir(linha: str) -> None:
-        nonlocal evento, texto
+        nonlocal evento, completado, recusado, falha, texto_final
         linha = linha.rstrip("\r")
+        if not linha.strip():
+            evento = ""
+            return
         if linha.startswith("event:"):
             evento = linha[len("event:"):].strip()
             return
@@ -762,30 +830,91 @@ def _texto_sse_codex(resposta) -> str:
             return
         if not isinstance(dado, dict):
             return
-        if evento != "response.completed" and dado.get("type") != "response.completed":
+        tipo = str(dado.get("type") or evento or "")
+        if tipo == "response.output_text.delta":
+            texto = dado.get("delta")
+            if isinstance(texto, str):
+                k = chave(dado)
+                if k not in feitos:
+                    deltas[k] = deltas.get(k, "") + texto
+            return
+        if tipo in ("response.output_text.done", "response.content_part.done"):
+            texto = dado.get("text")
+            parte = dado.get("part")
+            if isinstance(parte, dict):
+                if (str(parte.get("type") or "").lower() == "refusal"
+                        or parte.get("refusal")):
+                    recusado = True
+                if not isinstance(texto, str) and parte.get("type") == "output_text":
+                    texto = parte.get("text")
+            if isinstance(texto, str):
+                feitos[chave(dado)] = texto
+            return
+        if tipo == "response.output_item.done":
+            item = dado.get("item")
+            if isinstance(item, dict):
+                if _output_codex_recusado([item]):
+                    recusado = True
+                oi = indice(dado, "output_index")
+                for ci, conteudo in enumerate(item.get("content") or []):
+                    if (isinstance(conteudo, dict)
+                            and conteudo.get("type") == "output_text"
+                            and isinstance(conteudo.get("text"), str)):
+                        itens[(oi, ci)] = conteudo["text"]
+            return
+        if tipo in ("response.refusal.delta", "response.refusal.done"):
+            recusado = True
+            return
+        if tipo in ("response.failed", "error"):
+            falha = tipo
+            return
+        if tipo == "response.incomplete":
+            falha = tipo
+            return
+        if tipo != "response.completed":
             return
         final = dado.get("response")
         if not isinstance(final, dict):
+            falha = "response.completed sem response"
             return
-        partes = []
-        for item in final.get("output") or []:
-            if not isinstance(item, dict):
-                continue
-            for conteudo in item.get("content") or []:
-                if (isinstance(conteudo, dict)
-                        and conteudo.get("type") == "output_text"
-                        and isinstance(conteudo.get("text"), str)):
-                    partes.append(conteudo["text"])
+        status = final.get("status")
+        if status is not None and status != "completed":
+            falha = f"response.completed com status={status}"
+            return
+        if final.get("incomplete_details"):
+            falha = "response.completed com incomplete_details"
+            return
+        completado = True
+        if final.get("error"):
+            falha = "response.completed com error"
+            return
+        output = final.get("output") or []
+        if _output_codex_recusado(output):
+            recusado = True
+        partes = _textos_output_codex(output)
         if partes:
-            texto = "".join(partes)
+            texto_final = "".join(partes)
 
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
     for bloco in iterar_http(resposta):
-        buffer += bloco.decode("utf-8", errors="replace")
+        buffer += decoder.decode(bloco)
         while "\n" in buffer:
             linha, buffer = buffer.split("\n", 1)
             consumir(linha)
+    buffer += decoder.decode(b"", final=True)
     if buffer:
         consumir(buffer)
+    if recusado:
+        raise RuntimeError("Codex recusou a resposta (refusal)")
+    if falha:
+        raise RuntimeError(f"Codex falhou ({falha})")
+    if not completado:
+        raise RuntimeError("Codex stream interrompido (sem response.completed)")
+    if texto_final.strip():
+        return texto_final
+    chaves = sorted(set(feitos) | set(itens) | set(deltas))
+    texto = "".join(feitos[k] if k in feitos else itens[k] if k in itens else deltas[k]
+                    for k in chaves)
     return texto
 
 
@@ -846,7 +975,8 @@ def _chamar_codex(base: str, model: str, chave: str, mensagens: list[dict],
     finally:
         resposta.close()
     if not texto.strip():
-        raise RuntimeError("Codex sem conteudo (response.completed sem output_text)")
+        raise CodexSemConteudo(
+            "Codex sem conteudo (response.completed sem output_text)")
     return texto
 
 

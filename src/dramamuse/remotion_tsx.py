@@ -1584,6 +1584,11 @@ def _gerar_tsx_e_trechos(
         and item.get("ameaca") is True
         and item.get("pose") in ("revelacao", "close_rosto")
     }
+    ids_ameaca = {
+        str(item.get("id"))
+        for item in (plano.get("recortes") or [])
+        if isinstance(item, dict) and item.get("ameaca") is True
+    }
 
     for indice_ato, ato in enumerate(atos):
         ato_inicio = int(ato["inicio_frame"])
@@ -1662,9 +1667,24 @@ def _gerar_tsx_e_trechos(
                 eh_fecho
                 and str(batida.get("recorte") or "") in ids_revelacao
             )
+            recorte_batida = str(batida.get("recorte") or "")
+            recorte_primeiro = (
+                str(primeira_batida_plano.get("recorte") or "")
+                if isinstance(primeira_batida_plano, dict) else ""
+            )
+            # O loop do fecho comum nao pode trocar a acao final de um
+            # personagem pela ameaca que abriu o episodio: se o primeiro plano
+            # e da criatura e o fecho e de um protagonista/objeto, mantem o
+            # recorte do fecho (a revelacao final ja e protegida acima).
+            loop_troca_por_ameaca = (
+                recorte_primeiro in ids_ameaca
+                and bool(recorte_batida)
+                and recorte_batida not in ids_ameaca
+            )
             if (
                 eh_fecho
                 and not fecho_mostra_ameaca
+                and not loop_troca_por_ameaca
                 and isinstance(primeira_batida_plano, dict)
             ):
                 # Regra 12: fecha repetindo o enquadramento do primeiro plano
@@ -1690,7 +1710,7 @@ def _gerar_tsx_e_trechos(
                 # exceto quando o fecho e a propria revelacao da ameaca.
                 indice_global=(
                     indice_global
-                    if fecho_mostra_ameaca
+                    if fecho_mostra_ameaca or loop_troca_por_ameaca
                     else (0 if eh_fecho else indice_global)
                 ),
                 eh_fecho=eh_fecho,
@@ -1762,7 +1782,12 @@ def _gerar_tsx_e_trechos(
                         f"\n            darken={{{st.get('darken', 0.72)}}}"
                     )
                 camada_camera_start = b_rel
-                if eh_fecho and not fecho_mostra_ameaca and total_batidas > 1:
+                if (
+                    eh_fecho
+                    and not fecho_mostra_ameaca
+                    and not loop_troca_por_ameaca
+                    and total_batidas > 1
+                ):
                     # Loop: o ultimo quadro tem o mesmo zoom do primeiro (1.00).
                     camada_camera_start = -(max(1, b_dur) - 1)
                 props_alfa = ""

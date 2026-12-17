@@ -286,6 +286,27 @@ def test_publicacao_tentativa_legada_tambem_pula(tmp_path, buffer, verificadores
     assert no_pendentes == [] and buffer.posts == []
 
 
+def test_dia_ocupado_interrompe_sem_percorrer_pendentes_mais_antigos(
+        tmp_path, buffer, verificadores):
+    from test_auto_agendar import episodio, journal_legado
+
+    _, no_agendar = verificadores
+    out = tmp_path / "out"
+    ocupante = episodio(out, "s01e21-gerado")
+    journal_legado(ocupante, HOJE)
+    novo = Path(episodio_avulso(out, NOME))
+    antigo = Path(episodio_avulso(out, "avulso-2026-12-02-manha"))
+
+    resultados = _processar(out)
+
+    assert [(r.id, r.estado, r.detalhe) for r in resultados] == [
+        (NOME, "pulado", auto_agendar.MOTIVO_DIA_OCUPADO)]
+    assert no_agendar == [NOME]
+    assert buffer.posts == [] and buffer.uploads == 0
+    assert not (novo / "publicacao.json").exists()
+    assert not (antigo / "publicacao.json").exists()
+
+
 def test_no_maximo_um_pendente_agendado_do_mais_recente_para_o_mais_antigo(
         tmp_path, buffer, monkeypatch, verificadores):
     """O mais novo reprova, o seguinte agenda; o mais antigo fica para outro turno."""

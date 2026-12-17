@@ -956,6 +956,29 @@ def borda_clara(origem: str | Path, limiar: float = 0.45) -> bool:
     return claros >= borda_total * limiar
 
 
+def _recorte_branco_defeituoso(origem: str | Path, fracao_minima: float = 0.02) -> bool:
+    """Recorte quase todo branco (imagem vazia ou sujeito minusculo).
+
+    `borda_clara` aceita qualquer imagem com borda clara, inclusive um PNG
+    branco vazio devolvido pelo provedor. Esse bruto viraria um sticker sem
+    sujeito visivel no palco. Exige tinta escura/colorida cobrindo ao menos
+    `fracao_minima` da imagem.
+    """
+    with Image.open(origem) as imagem:
+        img = imagem.convert("RGB")
+        w, h = img.size
+        pix = img.load()
+        nao_claros = 0
+        for y in range(h):
+            for x in range(w):
+                r, g, b = pix[x, y]
+                if not (
+                    min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
+                ):
+                    nao_claros += 1
+    return nao_claros < max(64, int(w * h * fracao_minima))
+
+
 def _abertura_metade_inferior(
     mascara: Image.Image, largura_px: int = ABERTURA_ESCORRIDO_PX,
 ) -> Image.Image:
@@ -1131,6 +1154,245 @@ def _mascara_do_alfa(origem: str | Path, tamanho: tuple[int, int]) -> Image.Imag
     return alfa.point(lambda v: 0 if v < 128 else v)
 
 
+def _inundar_fundo_das_bordas(
+    img: Image.Image,
+    claro: "collections.abc.Callable[[int, int], bool]",
+    *,
+    pular_inferior: set[int] | None = None,
+) -> bytearray:
+    """Marca (bytearray w*h) o claro conectado as bordas da imagem.
+
+    `pular_inferior` permite ignorar colunas da borda de baixo: usado para
+    preservar roupa clara cortada pela borda entre tracos escuros.
+    """
+    w, h = img.size
+    bg = bytearray(w * h)
+    q: collections.deque[tuple[int, int]] = collections.deque()
+
+    def _semear(x: int, y: int) -> None:
+        idx = y * w + x
+        if not bg[idx] and claro(x, y):
+            bg[idx] = 1
+            q.append((x, y))
+
+    for x in range(w):
+        _semear(x, 0)
+        if pular_inferior is None or x not in pular_inferior:
+            _semear(x, h - 1)
+    for y in range(h):
+        _semear(0, y)
+        _semear(w - 1, y)
+    while q:
+        cx, cy = q.popleft()
+        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
+            if 0 <= nx < w and 0 <= ny < h:
+                idx = ny * w + nx
+                if not bg[idx] and claro(nx, ny):
+                    bg[idx] = 1
+                    q.append((nx, ny))
+    return bg
+
+
+def _limitar_mascara_fundo_externo(img: Image.Image, mascara: Image.Image) -> Image.Image:
+    """Tira da mascara so o fundo quase puro conectado a borda externa.
+
+    O BiRefNet as vezes inventa uma saia/aba de fundo branco abaixo do sujeito.
+    O flood-fill aqui parte da borda do original e so alcanca pixeis quase
+    puros (perto de branco e sem matiz), bem mais restrito que o limiar do
+    fundo branco: roupas off-white/cinza e detalhes da gravura ficam intactos.
+    Roupa clara cortada pela borda inferior entre tracos escuros (sujeito
+    cortado) tambem nao recebe semente naquela borda e e preservada.
+    """
+    w, h = img.size
+    pix = img.load()
+
+    def _claro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 8
+
+    def _escuro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return (r + g + b) < 160 * 3
+
+    pular_inferior: set[int] = set()
+    if h > 1:
+        x = 0
+        while x < w:
+            if _escuro(x, h - 1):
+                x += 1
+                continue
+            inicio = x
+            while x < w and not _escuro(x, h - 1):
+                x += 1
+            # Corrida clara na borda inferior cercada por tracos escuros
+            # dos dois lados: e roupa/sujeito cortado, nao fundo externo.
+            if inicio > 0 and x < w:
+                for xx in range(inicio, x):
+                    if _claro(xx, h - 1):
+                        pular_inferior.add(xx)
+
+    bg = _inundar_fundo_das_bordas(img, _claro, pular_inferior=pular_inferior)
+
+    dados = bytearray(mascara.tobytes())
+    for idx, externo in enumerate(bg):
+        if externo:
+            dados[idx] = 0
+    return Image.frombytes("L", (w, h), bytes(dados))
+
+
+def _restaurar_claro_entre_contornos_verticais(
+    img: Image.Image, mascara: Image.Image,
+) -> Image.Image:
+    """Devolve ao sujeito claros que o alfa do BiRefNet deixou vazarem.
+
+    Em roupas off-white o BiRefNet as vezes abre buracos abertos para fora e
+    apaga partes claras entre os tracos escuros da gravura. Aqui um claro do
+    original (fora do fundo quase branco/neutro) so volta quando esta entre
+    dois contornos quase verticais persistentes com apoio do alfa: procura
+    pixeis escuros ancorados no alfa (dx <= 2), mede a persistencia vertical
+    numa janela e preenche, linha a linha, os claros perdidos entre contornos
+    consecutivos. Tons proximos ao fundo claro medido nas bordas (inclusive em
+    vaos fechados), vaos entre bracos e a saia branca inventada na Lina ficam
+    de fora pelo criterio de cor; mascara vazia nao e recuperada. O fechamento
+    de micro-vaos so vale para lacunas encostadas em pixel restaurado e que
+    nao sejam cor de fundo.
+    """
+    if mascara.getbbox() is None:
+        return mascara
+    w, h = img.size
+    pix = img.load()
+    dados_originais = mascara.tobytes()
+    suporte = bytearray(1 if v >= 128 else 0 for v in dados_originais)
+
+    def _escuro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        return (r + g + b) < 160 * 3
+
+    # Fundo claro real medido nas bordas: tons proximos a ele nao sao roupa,
+    # mesmo quando um vao fechado os esconde da borda.
+    amostras: list[tuple[int, int, int]] = []
+    for x in range(w):
+        for y in (0, h - 1):
+            r, g, b, _ = pix[x, y]
+            if min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30:
+                amostras.append((r, g, b))
+    for y in range(h):
+        for x in (0, w - 1):
+            r, g, b, _ = pix[x, y]
+            if min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30:
+                amostras.append((r, g, b))
+    cor_fundo: tuple[int, int, int] | None = None
+    if amostras:
+        canais = [
+            sorted(a[canal] for a in amostras)[len(amostras) // 2]
+            for canal in range(3)
+        ]
+        cor_fundo = (canais[0], canais[1], canais[2])
+
+    def _fundo_claro(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        if min(r, g, b) >= 245 and (max(r, g, b) - min(r, g, b)) <= 3:
+            return True
+        if cor_fundo is not None:
+            dr = r - cor_fundo[0]
+            dg = g - cor_fundo[1]
+            db = b - cor_fundo[2]
+            if dr * dr + dg * dg + db * db <= 6 * 6:
+                return True
+        return False
+
+    def _claro_do_sujeito(x: int, y: int) -> bool:
+        r, g, b, _ = pix[x, y]
+        if min(r, g, b) < 216 or (max(r, g, b) - min(r, g, b)) > 30:
+            return False
+        # Fundo quase branco e antialias neutro claro da borda nao sao
+        # roupa clara: o vestido off-white tem matiz perceptivel.
+        if (max(r, g, b) - min(r, g, b)) <= 8:
+            return False
+        return not _fundo_claro(x, y)
+
+    # Traco escuro com apoio do alfa por perto (mesma linha, +-2 px).
+    ancorado = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        for x in range(w):
+            if not _escuro(x, y):
+                continue
+            for xx in range(max(0, x - 2), min(w, x + 3)):
+                if suporte[base + xx]:
+                    ancorado[base + x] = 1
+                    break
+
+    # Projecao horizontal +-2 px para tolerar traco quase vertical serrilhado.
+    por_linha = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        for x in range(w):
+            for xx in range(max(0, x - 2), min(w, x + 3)):
+                if ancorado[base + xx]:
+                    por_linha[base + x] = 1
+                    break
+
+    prefixo = [0] * ((h + 1) * w)
+    for y in range(h):
+        base = y * w
+        base_atual = (y + 1) * w
+        for x in range(w):
+            prefixo[base_atual + x] = prefixo[base + x] + por_linha[base + x]
+
+    raio = max(8, min(24, min(w, h) // 24))
+    contorno = bytearray(w * h)
+    for y in range(h):
+        inicio = max(0, y - raio)
+        fim = min(h, y + raio + 1)
+        minimo = (fim - inicio) * 0.65
+        base = y * w
+        for x in range(w):
+            if not ancorado[base + x]:
+                continue
+            if prefixo[fim * w + x] - prefixo[inicio * w + x] >= minimo:
+                contorno[base + x] = 1
+
+    restaurado = bytearray(dados_originais)
+    restaurado_agora = bytearray(w * h)
+    for y in range(h):
+        base = y * w
+        esquerda: int | None = None
+        for x in range(w):
+            if not contorno[base + x]:
+                continue
+            if esquerda is not None:
+                for xx in range(esquerda + 1, x):
+                    if not suporte[base + xx] and _claro_do_sujeito(xx, y):
+                        restaurado[base + xx] = 255
+                        restaurado_agora[base + xx] = 1
+            esquerda = x
+    # Fecha micro-vaos horizontais (1-2 px) de antialias entre tracos ja
+    # opacos: sem isso a abertura da limpeza de alfa corta a roupa restaurada.
+    # So fecha lacuna encostada em pixel restaurado e nunca cobre fundo.
+    for y in range(h):
+        base = y * w
+        x = 0
+        while x < w:
+            if restaurado[base + x] >= 128:
+                x += 1
+                continue
+            inicio = x
+            while x < w and restaurado[base + x] < 128:
+                x += 1
+            if inicio > 0 and x < w and (x - inicio) <= 2:
+                encostado = (
+                    restaurado_agora[base + inicio - 1]
+                    or restaurado_agora[base + x]
+                )
+                if encostado and not any(
+                    _fundo_claro(xx, y) for xx in range(inicio, x)
+                ):
+                    for xx in range(inicio, x):
+                        restaurado[base + xx] = 255
+    return Image.frombytes("L", (w, h), bytes(restaurado))
+
+
 def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
     """Flood-fill nas bordas claras: mascara L com brancos internos preservados."""
     w, h = img.size
@@ -1140,30 +1402,7 @@ def _mascara_fundo_branco(img: Image.Image) -> Image.Image:
         r, g, b, _ = pix[x, y]
         return min(r, g, b) >= 216 and (max(r, g, b) - min(r, g, b)) <= 30
 
-    bg = bytearray(w * h)
-    q: collections.deque[tuple[int, int]] = collections.deque()
-    for x in range(w):
-        if _claro(x, 0):
-            bg[x] = 1
-            q.append((x, 0))
-        if _claro(x, h - 1):
-            bg[(h - 1) * w + x] = 1
-            q.append((x, h - 1))
-    for y in range(h):
-        if _claro(0, y) and not bg[y * w]:
-            bg[y * w] = 1
-            q.append((0, y))
-        if _claro(w - 1, y) and not bg[y * w + (w - 1)]:
-            bg[y * w + (w - 1)] = 1
-            q.append((w - 1, y))
-    while q:
-        cx, cy = q.popleft()
-        for nx, ny in ((cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)):
-            if 0 <= nx < w and 0 <= ny < h:
-                idx = ny * w + nx
-                if not bg[idx] and _claro(nx, ny):
-                    bg[idx] = 1
-                    q.append((nx, ny))
+    bg = _inundar_fundo_das_bordas(img, _claro)
 
     # Remove ilhas pequenas de poeira/respingo de tinta longe do sujeito principal
     # para nao virarem quadradinhos brancos flutuando apos o MaxFilter da borda.
@@ -1215,13 +1454,20 @@ def recortar_sticker(origem: str | Path, destino: str | Path, borda_px: int = 6,
     w, h = img.size
     if mascara is not None:
         fg_mask = _mascara_do_alfa(mascara, (w, h))
+        fg_mask = _limitar_mascara_fundo_externo(img, fg_mask)
         if fg_mask.getbbox() is None:
-            # Mascara binarizada no limiar 128 saiu vazia: o chamador cai no
-            # flood-fill e apaga o cache -alfa.
+            # Mascara binarizada no limiar 128 (ou so fundo externo) saiu
+            # vazia: o chamador cai no flood-fill e apaga o cache -alfa.
             raise ValueError("mascara de alfa vazia no limiar da remocao de fundo")
+        # Corrige buracos abertos de roupa clara em mascaras com sujeito.
+        fg_mask = _restaurar_claro_entre_contornos_verticais(img, fg_mask)
     else:
         fg_mask = _mascara_fundo_branco(img)
     fg_mask = _limpar_mascara_alfa(fg_mask)
+    if fg_mask.getbbox() is None:
+        # Nada sobrou depois da limpeza (com ou sem mascara, inclusive no
+        # fallback): nunca gravar PNG transparente.
+        raise ValueError("mascara de alfa vazia apos a limpeza")
     if borda_px < 0:
         raise ValueError("borda_px deve ser não negativa")
     canvas = Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -1596,7 +1842,9 @@ def preparar_assets_plano_visual(
                     chamadas += 1
                     if not _tentar_asset(prompt, raw, item["aspect"]):
                         prompt = ""
-            if prompt and raw.is_file() and not borda_clara(raw):
+            if prompt and raw.is_file() and (
+                not borda_clara(raw) or _recorte_branco_defeituoso(raw)
+            ):
                 # A tentativa extra por borda nao clara continua valendo,
                 # limitada ao teto de 3 chamadas por recorte. O arquivo
                 # anterior fica no disco ate a gravacao atomica da nova
@@ -1633,10 +1881,14 @@ def preparar_assets_plano_visual(
                 # para o chamador nao cair no ffmpeg (que gera imagens pagas).
                 raise
             continue
-        if not raw.is_file() or not borda_clara(raw):
+        if (
+            not raw.is_file()
+            or not borda_clara(raw)
+            or _recorte_branco_defeituoso(raw)
+        ):
             raw.unlink(missing_ok=True)
-            print(f"Aviso: recorte {aid} sem fundo branco nem na segunda geração; "
-                  "descartado", flush=True)
+            print(f"Aviso: recorte {aid} sem fundo branco ou branco defeituoso "
+                  "nem na segunda geração; descartado", flush=True)
             continue
         if reusou:
             n_reuso += 1
@@ -1721,6 +1973,9 @@ def preparar_assets_plano_visual(
     # O plano persistido so aponta para recortes que existem no disco.
     ids_validos = {item["id"] for item in validos}
     ids_ameaca_validos = [item["id"] for item in poses_ok]
+    ids_nao_ameaca_validos = [
+        item["id"] for item in validos if item.get("ameaca") is not True
+    ]
     ids_fecho_validos = [
         item["id"] for item in poses_ok if item.get("pose") in POSES_OBRIGATORIAS
     ] or ids_ameaca_validos
@@ -1744,15 +1999,21 @@ def preparar_assets_plano_visual(
         # nas demais, troca por outra pose da ameaca (ou candidato valido),
         # alternando a escala quando nenhum candidato evita colisao com vizinhos.
         eh_fecho = indice == len(batidas) - 1
-        alvo = (
-            ids_fecho_validos
-            if eh_fecho
-            else (
-                ids_ameaca_validos
-                if batida["recorte"] in descartadas_ameaca
-                else candidatos
-            )
-        )
+        if eh_fecho:
+            alvo = ids_fecho_validos
+        elif (
+            indice >= len(batidas) - 2
+            and batida["recorte"] not in descartadas_ameaca
+            and ids_nao_ameaca_validos
+        ):
+            # Acao final (batida imediatamente antes da revelacao): se o
+            # recorte de protagonista/objeto descartar, troca por outro
+            # recorte nao-ameaca em vez de deixar a criatura assumir a acao.
+            alvo = ids_nao_ameaca_validos
+        elif batida["recorte"] in descartadas_ameaca:
+            alvo = ids_ameaca_validos
+        else:
+            alvo = candidatos
         vizinhos = []
         if indice > 0:
             vizinhos.append(batidas[indice - 1])
@@ -2194,6 +2455,39 @@ def _exemplo_piloto() -> dict[str, Any]:
     return exemplo
 
 
+def _cenas_do_roteiro_para_prompt(roteiro: dict[str, Any]) -> list[dict[str, Any]]:
+    """Resumo das cenas para o prompt, preservando quem age e como e descrito.
+
+    O roteiro EN ja traz por cena as imagens pedidas, com `descricao` (acao),
+    `personagens` (elenco e aparencia) e `enquadramento`. O plano visual precisa
+    dessa informacao para escolher o recorte principal de cada batida: sem ela
+    o diretor so via a fala e colocava a ameaca no lugar do protagonista.
+    """
+    cenas: list[dict[str, Any]] = []
+    for indice, cena in enumerate(roteiro.get("cenas") or []):
+        if not isinstance(cena, dict):
+            cenas.append({"cena": indice + 1, "fala": ""})
+            continue
+        item: dict[str, Any] = {
+            "cena": indice + 1,
+            "fala": cena.get("fala", ""),
+        }
+        imagens = []
+        for imagem in cena.get("imagens") or []:
+            if not isinstance(imagem, dict):
+                continue
+            resumo: dict[str, Any] = {}
+            for campo in ("ancora", "descricao", "personagens", "enquadramento"):
+                if campo in imagem and imagem[campo] is not None:
+                    resumo[campo] = imagem[campo]
+            if resumo:
+                imagens.append(resumo)
+        if imagens:
+            item["imagens"] = imagens
+        cenas.append(item)
+    return cenas
+
+
 def gerar_plano_visual(
     roteiro: dict[str, Any],
     captions: list[dict[str, Any]],
@@ -2222,8 +2516,18 @@ def gerar_plano_visual(
         '"rotulos":["..."],"valor":"..."|123|null}|null,'
         '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}]}\n\n'
         "RULES:\n"
-        "- THE THREAT IS THE PROTAGONIST. The story is told by the threat's poses: the "
-        "cutouts of the threat carry the tale, not the supporting figures.\n"
+        "- THE HUMAN CHARACTERS DRIVE THE ACTION. The threat has 3-5 poses, but the human "
+        "characters named in the script perform the story's actions: whenever the narration "
+        "or a scene image (`descricao`/`personagens`) shows a human character acting, the "
+        "main cutout of that beat MUST be that human character. The threat may appear as a "
+        "support cutout or in its own scare beat, never as the main cutout replacing the "
+        "protagonist's action — especially the protagonist's FINAL action.\n"
+        "- Keep the revelation: the LAST beat of the LAST act always closes on the threat's "
+        "\"revelacao\" or \"close_rosto\" pose as the main cutout at `hero` scale, alone "
+        "(no `apoio`). Do not swap that reveal beat for a human cutout.\n"
+        "- Use each scene's `imagens` (descricao, personagens, enquadramento) to choose the "
+        "main character/action of every beat and to write the cutout prompts; keep every "
+        "named character's listed appearance consistent across cutouts.\n"
         "- `ameaca_descricao` is the FIXED description of the threat's look (appearance, "
         "colors, defining traits). The renderer automatically prepends it to every threat "
         "pose prompt to keep the images consistent, so write it as one reusable sentence "
@@ -2241,7 +2545,11 @@ def gerar_plano_visual(
         "feet and white space above the knees and between the legs. No skirt, solid black base or rectangular block.\n"
         "- 5 to 9 cutouts total; the threat poses take the place of supporting cutouts.\n"
         "- Each cutout is ONE story subject (character from the waist up, creature or key "
-        "object). No scenery in a cutout prompt.\n"
+        "object). No scenery in a cutout prompt. Never ask for white slabs, blank white "
+        "cards, white background blocks under/behind the figure or huge white garments that "
+        "blend into the white background: the cutter removes the pure white background, so "
+        "large white areas become defective cutouts. Keep a dark-inked silhouette and "
+        "outline; small off-white clothing details are fine inside dark contour lines.\n"
         "- `prompt_sujeito` describes ONLY the subject: who or what it is, pose, clothing, "
         "expression, one defining marking. NO art style, medium, background, frame, border, "
         "and never words like transparent or isolated: the renderer adds the illustration "
@@ -2284,10 +2592,7 @@ def gerar_plano_visual(
         "- keep the beat rhythm close to the example: most beats 1-3 s, never a stretch "
         "longer than 3 s without a visual event (cutout change, entry, title, card or stamp)."
     )
-    cenas = [
-        {"cena": i + 1, "fala": c.get("fala", "")}
-        for i, c in enumerate(roteiro.get("cenas") or [])
-    ]
+    cenas = _cenas_do_roteiro_para_prompt(roteiro)
     exemplo = _exemplo_piloto()
     exemplo_cenas = json.dumps(
         exemplo["cenas"], ensure_ascii=False, separators=(",", ":"),
@@ -2881,10 +3186,7 @@ def _montar_prompts_m4(
         "If a beat element would climb into y < 350, push it down; a title covered by art is a defect, not a style.\n"
     )
 
-    cenas_resumo = [
-        {"cena": i + 1, "fala": c.get("fala", "")}
-        for i, c in enumerate(roteiro.get("cenas") or [])
-    ]
+    cenas_resumo = _cenas_do_roteiro_para_prompt(roteiro)
     kit_resumo = _resumo_api_horror_kit(kit_code) or kit_code
     user_prompt = (
         f'Create `src/Episode.tsx` for this {total_frames / FPS:.2f}s ({total_frames} frames @ {FPS}fps) '
