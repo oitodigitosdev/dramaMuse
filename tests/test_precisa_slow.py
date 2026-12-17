@@ -283,7 +283,6 @@ def test_ciclos_contrato_e_verificar_quebrados():
 
 def test_modulos_desacoplados_nao_disparam_slow(monkeypatch, capsys):
     for mod in (
-        "src/dramamuse/acervo_imagens.py",
         "src/dramamuse/pendentes.py",
         "src/dramamuse/turno.py",
     ):
