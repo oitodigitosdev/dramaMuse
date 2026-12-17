@@ -63,6 +63,7 @@ from pathlib import Path
 from typing import Any
 
 from ..contrato import perfil_ativo
+from .props_validacao import validar_props_antes_do_render
 
 RAIZ = Path(__file__).resolve().parents[3]
 CAMINHO_PILOTO = RAIZ / "scripts" / "piloto_recortes.py"
@@ -1540,7 +1541,8 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
 
     opcoes = {}
     formato = (roteiro.get("roteiro_template") or {}).get("template")
-    if isinstance(formato, str) and (formato in QUANTIDADE_ELENCO or formato == "pesadelo"):
+    if isinstance(formato, str) and (formato in QUANTIDADE_ELENCO
+                                     or formato in ("pesadelo", "sobreviva")):
         from ..roteiros import registro
         opcoes["duracao_formato"] = registro.obter(formato).duracao_s
     try:
@@ -1602,6 +1604,14 @@ def renderizar_animado(pasta: str, roteiro: dict, *, trilha: str | None = None,
             **({"custo_runware": custo_runware} if custo_runware is not None else {}),
         }
 
+    caminho_props_final = Path(resultado["props"][ESTILO])
+    props_final = json.loads(caminho_props_final.read_text(encoding="utf-8"))
+    narracao_final = resultado.get("narracao") or {}
+    validar_props_antes_do_render(
+        props_final,
+        duracao_narracao_s=float(narracao_final.get("duracao_s") or 0.0) or None,
+        palavras_esperadas=len(narracao_final.get("palavras") or []),
+        template="roleta" if roleta else "piloto")
     destino = pasta_saida / "short.mp4"
     origem = t2 / f"piloto_{ESTILO}.mp4"
     origem.unlink(missing_ok=True)
