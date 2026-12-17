@@ -19,6 +19,7 @@ import requests
 
 from .abertura import imagem_do_frame_zero, primeira_frase, primeira_imagem_da_cena
 from .contrato import Contrato, perfil_ativo
+from .plano_causal import roteiro_e1
 
 BASE_JEV_PADRAO = "https://api.typesafe.ai/v1"  # na Vercel: https://ai-gateway.vercel.sh/typesafe/v1
 MODELO_JEV_PADRAO = "jev-1.13.0"  # na Vercel: typesafe-ai/jev
@@ -143,9 +144,30 @@ BEATS_ROTEIRO = {
     "fecho": "a new present threat or ambiguity ends the story without mechanical repetition",
 }
 
-def _perguntas_qualidade_roteiro() -> dict:
-    """Perguntas efetivamente lidas e usadas no julgamento: qualidade e gancho."""
-    return {
+CRITERIOS_RECONSTRUCAO_CAUSAL_E1 = [
+    "cannot reconstruct the threat, rule, turn or price from the lines",
+    "reconstruction relies on prior legend knowledge, not the spoken lines",
+    "threat or rule missing, or contradicted later",
+    "turn or price missing; causality has a gap",
+    "partial: threat and rule clear, turn or price only implied",
+    "reconstructable with effort; one incoherence in time, objects or narrator",
+    "threat, rule, turn and price reconstructable, evidence thin in one place",
+    "reconstructable from the lines with clear evidence for each beat",
+    "threat, rule, turn and price each evidenced by a specific spoken line",
+    "fully reconstructable: every beat evidenced, no gaps or contradictions",
+]
+
+
+def _perguntas_qualidade_roteiro(e1: bool = False) -> dict:
+    """Perguntas efetivamente lidas e usadas no julgamento: qualidade e gancho.
+
+    Com `e1` (roteiro novo EN com plano causal), a MESMA chamada ganha a
+    reconstrucao causal: o plano e a justificativa do autor nunca sao
+    mostrados e essa pergunta usa so `scenes[].speech` como evidencia
+    (ignora `hook_pieces`, que fica no pacote para a pergunta `gancho`).
+    Sem `e1`, as perguntas sao as de sempre.
+    """
+    perguntas = {
         "qualidade": {
             "type": "score",
             "instructions": (
@@ -170,6 +192,32 @@ def _perguntas_qualidade_roteiro() -> dict:
             "criteria": ["no hook", "confusing and inert", "generic with no tension", "weak, no compelling question", "mild intrigue", "some intrigue but weak stakes", "engaging with unclear stakes", "compelling but imperfect", "compelling with clear stakes", "exceptional hook"],
         },
     }
+    if e1:
+        perguntas["reconstrucao_causal"] = {
+            "type": "score",
+            "instructions": (
+                "Reconstruct from the spoken lines ALONE, in one sentence each, "
+                "the threat, the rule, the turn and its price, with a specific "
+                "spoken line as evidence for each. Use ONLY scenes[].speech as "
+                "evidence for this question: ignore hook_pieces and every other "
+                "state field. The hook_pieces and opening images in this same "
+                "package exist only so the gancho question can judge the "
+                "opening; they are not evidence for threat, rule, turn or price. "
+                "The author's plan and "
+                "justification are NOT shown: never assume them. If a beat can "
+                "only be supplied from prior knowledge of the legend, it is "
+                "missing from the script. Penalize gaps and contradictions in "
+                "causality, chronology, time passage, objects (where each used "
+                "object came from and who held it, visible motivation for each "
+                "decisive choice), narrator knowledge, a supernatural exception "
+                "that was not prepared or that costs nothing, and an ending that "
+                "could close another legend instead of resignifying the "
+                "particular opening object or clue in the resolution before any "
+                "mandatory closing question. Ordered worst to best."
+            ),
+            "criteria": CRITERIOS_RECONSTRUCAO_CAUSAL_E1,
+        }
+    return perguntas
 
 
 def design_do_roteiro(roteiro: dict, ct=None) -> dict:
@@ -227,7 +275,7 @@ def _hook_pieces(roteiro: dict) -> dict:
 
 
 def montar_estado_roteiro(roteiro, *, regras=None, design=None,
-                          continuidade: str = "") -> dict:
+                          continuidade: str = "", ct=None) -> dict:
     """Estado enxuto que o Jev ve: historia falada, hook_pieces, metadados e regras.
 
     Nao duplica o roteiro inteiro nem `design.prompts` no payload de rede; o
@@ -262,6 +310,11 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
         estado = dict(roteiro)
         estado.setdefault("hook_pieces", _hook_pieces(roteiro.get("roteiro") or {}))
         return estado
+    # E1: a reconstrucao usa SO as falas — sem pistas de autor
+    # (continuity/desfecho, structure, creature, titulo, contexto); o
+    # hook_pieces fica integral para a pergunta `gancho` do mesmo pacote.
+    # Sem plano (legado/modelado) ou sob contrato nao-EN, estado de sempre.
+    e1 = roteiro_e1(roteiro, ct)
     cenas = roteiro.get("cenas") or []
     falas = []
     scenes = []
@@ -272,7 +325,7 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
                 falas.append(fala)
                 item = {"index": len(falas), "speech": fala}
                 estilo_voz = str(cena.get("estilo_voz") or "").strip()
-                if estilo_voz:
+                if estilo_voz and not e1:
                     item["estilo_voz"] = estilo_voz
                 scenes.append(item)
     narracao = str(roteiro.get("narracao") or "").strip()
@@ -282,28 +335,32 @@ def montar_estado_roteiro(roteiro, *, regras=None, design=None,
     n = len(falas)
     meio = falas[n // 2] if n else ""
     meta = roteiro.get("metadados") if isinstance(roteiro.get("metadados"), dict) else {}
+    # E1 preserva o hook_pieces integral: a pergunta `gancho` do mesmo
+    # pacote julga a abertura (texto de tela e imagens iniciais). Quem
+    # ignora hook_pieces e so a pergunta de reconstrucao (ver instrucoes).
+    hook_pieces = _hook_pieces(roteiro)
     return {
         "modo": "avulso" if roteiro.get("avulso") is True else "legado",
-        "title": str(roteiro.get("titulo") or ""),
+        "title": "" if e1 else str(roteiro.get("titulo") or ""),
         "hook": falas[0] if falas else "",
-        "hook_pieces": _hook_pieces(roteiro),
+        "hook_pieces": hook_pieces,
         "tension": " ".join(falas[1:3]) if n > 1 else "",
         "twist": meio,
         "payoff": falas[-2] if n >= 2 else (falas[-1] if falas else ""),
         "cliffhanger": falas[-1] if falas else "",
-        "continuity": str(
+        "continuity": "" if e1 else str(
             roteiro.get("continuidade")
             or roteiro.get("desfecho")
             or meta.get("continuidade")
             or ""
         ),
-        "structure": str(roteiro.get("estrutura") or ""),
-        "creature": str(roteiro.get("criatura") or ""),
+        "structure": "" if e1 else str(roteiro.get("estrutura") or ""),
+        "creature": "" if e1 else str(roteiro.get("criatura") or ""),
         "word_count": len((narracao or " ".join(falas)).split()),
         "scenes": scenes,
         "channel": "dark horror short",
         "regras": dataclasses.asdict(regras) if regras is not None else None,
-        "continuidade_contexto": continuidade or "",
+        "continuidade_contexto": "" if e1 else (continuidade or ""),
     }
 
 
@@ -322,7 +379,8 @@ def _pacote_jev(roteiro: dict, continuidade: str = "", contrato=None) -> tuple[C
         ct = contrato
     design = design_do_roteiro(roteiro, ct) if isinstance(roteiro, dict) else None
     estado = montar_estado_roteiro(
-        roteiro, regras=ct.regras, design=design, continuidade=continuidade or "")
+        roteiro, regras=ct.regras, design=design,
+        continuidade=continuidade or "", ct=ct)
     return ct, design, estado
 
 
@@ -331,15 +389,19 @@ def _vinculo_jev_para(roteiro: dict, dry_run: bool = False, *,
                       mapeamento: str = MAPEAMENTO_NOTA_JEV,
                       incluir_mapeamento: bool = True) -> dict:
     ct, design, estado = _pacote_jev(roteiro, continuidade, contrato)
+    e1 = roteiro_e1(roteiro, ct)
     regras = {
         "versao": "dramamuse.jev.rules.v3",
         "regras_roteiro": dataclasses.asdict(ct.regras),
-        "perguntas": _perguntas_qualidade_roteiro(),
+        "perguntas": _perguntas_qualidade_roteiro(e1),
         "corte": CORTE_QUALIDADE_ROTEIRO,
         "arredondamento": "nota_julgada-1-decimal-v1",
         "mapeamento": mapeamento,
         "design": design,
         "perfil": ct.nome,
+        # E1 so entra no hash de roteiro novo com plano: recibos v1/v2 e
+        # roteiros legados/modelados mantem o vinculo de sempre.
+        **({"plano_causal": "dramamuse.plano_causal.v1"} if e1 else {}),
     }
     base = os.getenv("TYPESAFE_BASE", BASE_JEV_PADRAO).rstrip("/")
     vinculo = {
@@ -555,8 +617,9 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
     falas = estado.get("scenes") or []
     if not falas and not str(estado.get("hook") or "").strip():
         raise RuntimeError("roteiro vazio: Jev nao julgou, episodio parado")
+    e1 = roteiro_e1(roteiro, _ct)
     try:
-        respostas = consultar_jev(estado, _perguntas_qualidade_roteiro())
+        respostas = consultar_jev(estado, _perguntas_qualidade_roteiro(e1))
         if not isinstance(respostas, dict) or "qualidade" not in respostas:
             raise ValueError("campo qualidade ausente")
         qualidade = respostas["qualidade"]
@@ -595,6 +658,35 @@ def julgar_roteiro(roteiro, dry_run: bool = False, *,
                     f"{motivo}; {motivo_gancho}"
                     if qualidade_reprovou and motivo
                     else motivo_gancho
+                )
+        if e1:
+            reconstrucao = respostas.get("reconstrucao_causal")
+            if not isinstance(reconstrucao, dict):
+                raise ValueError("reconstrucao_causal sem nota")
+            tipo_rec, topo_rec = _escala_nota(reconstrucao, 10)
+            if tipo_rec != "score" or topo_rec != 9:
+                raise ValueError("reconstrucao_causal exige score na escala 0-9")
+            valor_rec = _como_float(reconstrucao.get("score"))
+            if valor_rec is None or not math.isfinite(valor_rec) or not 0 <= valor_rec <= 9:
+                raise ValueError("reconstrucao_causal fora da escala")
+            nota_rec = _projetar_nota(valor_rec, topo_rec, tipo_rec)
+            if not passa_corte(nota_rec):
+                reprovou_antes = not passa_corte(nota)
+                nota = min(nota, nota_rec)
+                detalhe_rec = _motivo_curto(reconstrucao, valor_rec, 9)
+                if not detalhe_rec:
+                    indice_rec = int(round(min(max(valor_rec, 0.0), 9.0)))
+                    detalhe_rec = CRITERIOS_RECONSTRUCAO_CAUSAL_E1[indice_rec]
+                motivo_rec = (
+                    f"causal reconstruction {nota_julgada(nota_rec):.1f}/10 "
+                    f"({detalhe_rec}): threat, rule, turn and price must each "
+                    "be reconstructable from specific spoken lines, without "
+                    "prior legend knowledge"
+                )
+                motivo = (
+                    f"{motivo}; {motivo_rec}"
+                    if reprovou_antes and motivo
+                    else motivo_rec
                 )
         extras = []
         for campo in ("publish_ready", "needs_rewrite"):
