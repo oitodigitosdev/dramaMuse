@@ -756,6 +756,57 @@ def render_local(
 
 # --- orquestracao ----------------------------------------------------------
 
+KITS_PROPS_CONHECIDOS = ("ficha", "atlas", "piloto")
+
+
+def _validar_kits_conhecidos(work_dir: Path, props_explicito: str | None = None) -> None:
+    """Fronteira E0: props de kit conhecido valido antes de sonda/render.
+
+    So os caminhos reais `public/{ficha,atlas,piloto}/props.json` que
+    existirem; o template vai explicito pela pasta (em `piloto`, a validacao
+    pura discrimina roleta de T2). Ausencia de kit mantem o caminho T1,
+    exceto quando o `props` explicito requisita um caminho conhecido e o
+    arquivo falta: ai recusa antes de sondar.
+    """
+    base = Path(work_dir)
+    if props_explicito:
+        alvo = Path(props_explicito)
+        relativo: Path | None = alvo
+        if alvo.is_absolute():
+            try:
+                relativo = alvo.relative_to(base.resolve())
+            except ValueError:
+                relativo = None
+        if (relativo is not None
+                and tuple(relativo.parts) in {
+                    ("public", nome, "props.json")
+                    for nome in KITS_PROPS_CONHECIDOS}
+                and not (base / relativo).is_file()):
+            raise ValueError(
+                f"props antes do render: props explicitas ausentes: {relativo}")
+    caminhos = [(nome, base / "public" / nome / "props.json")
+                for nome in KITS_PROPS_CONHECIDOS]
+    presentes = [(nome, caminho) for nome, caminho in caminhos if caminho.is_file()]
+    if not presentes:
+        return
+    from .templates.props_validacao import validar_props_antes_do_render
+
+    for nome, caminho in presentes:
+        try:
+            props = json.loads(caminho.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            raise ValueError(
+                f"props antes do render: {caminho} invalido: {exc}") from None
+        faixa = None
+        if nome in ("ficha", "atlas"):
+            from .templates import ilustrado
+            piloto = ilustrado.PILOTOS[nome]
+            faixa = (float(piloto.MIN_DURACAO_S), float(piloto.MAX_DURACAO_S))
+        validar_props_antes_do_render(
+            props, template=nome, faixa_s=faixa,
+            raiz_public=base / "public")
+
+
 _EXECUTORES: dict[str, Callable[[Path, Path, int], int]] = {
     "pc": render_pc,
     "instabox": render_instabox,
@@ -783,6 +834,7 @@ def executar_render(
     o render do dossie. Devolve `render_executor`, `render_duracao_s` e
     `render_concurrency`.
     """
+    _validar_kits_conhecidos(Path(work_dir), props)
     env = os.environ if env is None else env
     limite = timeout_s if timeout_s is not None else timeout_render_s(env)
     ligado = (pc_ligado_fn or pc_ligado)()
