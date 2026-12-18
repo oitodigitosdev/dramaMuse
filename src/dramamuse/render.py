@@ -193,10 +193,74 @@ def voz_eq_ativa() -> bool:
     }
 
 
+def sonoplastia_ligada() -> bool:
+    """Foley recorrente ligado; `DRAMAMUSE_SONOPLASTIA=0` desliga de vez."""
+    valor = os.getenv("DRAMAMUSE_SONOPLASTIA", "").strip().lower()
+    return valor not in ("0", "false", "off", "no", "nao", "não")
+
+
+def eventos_sonoplastia_m4(destino, duracao_total: float | None = None) -> list:
+    """Eventos de foley do `legendas.ass` vizinho do destino (M4).
+
+    `destino` é o mp4 final (pasta do episódio) ou o caminho do próprio ASS.
+    Sem ASS ao lado, com `DRAMAMUSE_SONOPLASTIA=0` ou sem eventos, devolve
+    `[]`: o mix sai exatamente como antes.
+    """
+    from . import sonoplastia
+
+    if not sonoplastia_ligada():
+        return []
+    caminho = os.fspath(destino)
+    ass = caminho if caminho.lower().endswith(".ass") else os.path.join(
+        os.path.dirname(os.path.abspath(caminho)), "legendas.ass")
+    if not os.path.isfile(ass):
+        return []
+    try:
+        return sonoplastia.planejar(sonoplastia.ler_palavras_ass(ass),
+                                     duracao_total=duracao_total)
+    except (OSError, ValueError):
+        return []
+
+
+def preparar_sonoplastia_m4(destino, duracao_total: float) -> str | None:
+    """Premix WAV único do foley do episódio; None quando não há o que mixar.
+
+    O arquivo fica numa pasta temporária ao lado do destino (nunca em /tmp) e
+    deve ser apagado pelo chamador com `limpar_sonoplastia` ao fim do ffmpeg.
+    """
+    from . import sonoplastia
+
+    eventos = eventos_sonoplastia_m4(destino, duracao_total)
+    if not eventos:
+        return None
+    pasta = os.path.dirname(os.path.abspath(os.fspath(destino)))
+    temporaria = os.path.join(pasta, ".sonoplastia-tmp")
+    os.makedirs(temporaria, exist_ok=True)
+    caminho = os.path.join(temporaria, "sonoplastia_mix.wav")
+    try:
+        return sonoplastia.escrever_mix(eventos, caminho, float(duracao_total))
+    except (OSError, ValueError):
+        return None
+
+
+def limpar_sonoplastia(caminho_wav: str | None) -> None:
+    """Apaga o premix de `preparar_sonoplastia_m4` e a pasta temporária."""
+    if not caminho_wav:
+        return
+    pasta = os.path.dirname(os.path.abspath(caminho_wav))
+    try:
+        os.remove(caminho_wav)
+        os.rmdir(pasta)
+    except OSError:
+        pass
+
+
 def filtro_audio(total: float, *, drop_s: float | None = None,
                  voz_eq: bool | None = None,
                  idx_voz: int = 1, idx_trilha: int = 2,
-                 loudnorm: str | None = None) -> str:
+                 loudnorm: str | None = None,
+                 sonoplastia_wav: str | None = None,
+                 idx_sonoplastia: int | None = None) -> str:
     """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
     que desce durante a fala e respira nas pausas entre cenas. Mix no fim.
 
@@ -210,6 +274,10 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
     `idx_voz`/`idx_trilha` deixam o renderer Remotion entrar com o audio do mp4
     (indice 0) e a trilha (indice 1); `loudnorm` emenda a normalizacao na mesma
     passada quando o chamador precisa de video e audio num encode so.
+    `sonoplastia_wav` (premix de `preparar_sonoplastia_m4`) entra como entrada
+    extra ao lado da voz/trilha — índice `idx_sonoplastia` (padrao: logo apos
+    trilha/voz) — mixada sem normalizar, antes do `loudnorm`: o foley respeita
+    a voz duckada em vez de furar o ducking. Sem o wav, o grafo é o de sempre.
     """
     aplicar_eq = voz_eq_ativa() if voz_eq is None else bool(voz_eq)
     fim = max(total - 1.5, 0)
@@ -237,6 +305,15 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
         "[voz][duck]amix=inputs=2:duration=first:normalize=0"
     )
+    if sonoplastia_wav and os.path.isfile(sonoplastia_wav):
+        idx_sono = (idx_sonoplastia if idx_sonoplastia is not None
+                    else max(idx_voz, idx_trilha) + 1)
+        grafo = (f"{grafo}[mix];"
+                 f"[{idx_sono}:a]aresample=48000,aformat=fltp:48000:stereo[sonop];"
+                 "[mix][sonop]amix=inputs=2:duration=first:normalize=0")
+        if loudnorm:
+            return f"{grafo}[premix];[premix]{loudnorm}[a]"
+        return f"{grafo}[a]"
     if loudnorm:
         return f"{grafo}[mix];[mix]{loudnorm}[a]"
     return f"{grafo}[a]"
