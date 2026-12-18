@@ -338,15 +338,19 @@ def validar_direcao_visual(
         if ancora.get("entidade") not in entidades_por_id:
             erros.append(f"{onde}: entidade inexistente")
         rid = ancora.get("recorte")
-        existe(rid, onde)
+        presente_a = existe(rid, onde)
+        if presente_a and not apos_descarte:
+            dono_a = mapa_recorte.get(rid) if isinstance(rid, str) else None
+            if dono_a is None or dono_a[0] != ancora.get("entidade"):
+                erros.append(f"{onde}: recorte {rid!r} nao pertence a entidade `{ancora.get('entidade')}`")
         ini, fim = ancora.get("inicio_frame"), ancora.get("fim_frame")
         if not _intervalo_real(intervalos, ini, fim):
             erros.append(f"{onde}: intervalo {ini}..{fim} nao e intervalo real de batida")
             continue
         trecho = ancora.get("trecho")
-        if trecho is not None and not isinstance(trecho, str):
-            erros.append(f"{onde}: `trecho` invalido")
-        if textos_caption and isinstance(trecho, str) and trecho.strip():
+        if not isinstance(trecho, str) or not trecho.strip():
+            erros.append(f"{onde}: `trecho` vazio ou ausente")
+        elif textos_caption:
             falas = " ".join(
                 str(c.get("text") or "") for c in textos_caption
                 if _ints(c.get("startFrame")) and _ints(c.get("endFrame"))

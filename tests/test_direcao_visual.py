@@ -273,6 +273,16 @@ def test_ancora_intervalo_irreal_e_trecho_fora_da_fala():
     with pytest.raises(RuntimeError, match="trecho nao esta na fala"):
         _valida(plano)
 
+    plano = _plano()
+    plano["direcao"]["ancoras"][0]["trecho"] = "   "
+    with pytest.raises(RuntimeError, match="vazio ou ausente"):
+        _valida(plano)
+
+    plano = _plano()
+    plano["direcao"]["ancoras"][0]["entidade"] = "primo"
+    with pytest.raises(RuntimeError, match="nao pertence a entidade"):
+        _valida(plano)
+
 
 def test_chicote_e_sal_so_pose_estatica_sem_evidencia_contato():
     plano = _plano()

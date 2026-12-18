@@ -131,8 +131,8 @@ def _plano_valido(total_frames: int = 360) -> dict:
                  "elementos_proibidos": ["rua"]},
             ],
             "ancoras": [{
-                "id": "a1", "entidade": "narrador", "recorte": "sujeito_0",
-                **_iv(1),
+                "id": "a1", "entidade": "ameaca_ent", "recorte": "sujeito_4",
+                "trecho": "hello", **_iv(0),
             }],
             "gancho": {
                 "id_pista": "pista1", "entidade": "ameaca_ent",

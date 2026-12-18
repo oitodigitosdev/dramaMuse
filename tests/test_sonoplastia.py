@@ -249,3 +249,22 @@ def test_finalizar_mp4_com_audio_integra_e_limpa_sonoplastia(tmp_path, monkeypat
     assert any(a.endswith("sonoplastia_mix.wav") for a in cmd_visto)
     assert "[2:a]aresample=48000" in cmd_visto[cmd_visto.index("-filter_complex") + 1]
     assert not (tmp_path / ".sonoplastia-tmp").exists()
+
+
+def test_limpar_sonoplastia_parcial_avisa_e_apaga_pasta_vazia(tmp_path, caplog):
+    from dramamuse import render
+
+    pasta = tmp_path / ".sonoplastia-tmp"
+    pasta.mkdir()
+    wav = pasta / "sonoplastia_mix.wav"
+    extra = pasta / "sobra.tmp"
+    wav.write_bytes(b"wav")
+    extra.write_bytes(b"x")
+    with caplog.at_level("WARNING"):
+        render.limpar_sonoplastia(str(wav))
+    assert not wav.exists()
+    assert extra.exists() and pasta.exists()
+    assert "mantida" in caplog.text
+    extra.unlink()
+    render.limpar_sonoplastia(str(wav))
+    assert not pasta.exists()

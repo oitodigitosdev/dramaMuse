@@ -247,12 +247,22 @@ def limpar_sonoplastia(caminho_wav: str | None) -> None:
     """Apaga o premix de `preparar_sonoplastia_m4` e a pasta temporária."""
     if not caminho_wav:
         return
+    import logging
+
+    log = logging.getLogger(__name__)
     pasta = os.path.dirname(os.path.abspath(caminho_wav))
     try:
         os.remove(caminho_wav)
-        os.rmdir(pasta)
-    except OSError:
+    except FileNotFoundError:
         pass
+    except OSError as exc:
+        log.warning("limpar_sonoplastia: falha ao remover %s: %s", caminho_wav, exc)
+    try:
+        os.rmdir(pasta)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        log.warning("limpar_sonoplastia: pasta %s mantida (%s)", pasta, exc)
 
 
 def filtro_audio(total: float, *, drop_s: float | None = None,
