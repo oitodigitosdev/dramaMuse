@@ -3339,6 +3339,7 @@ def finalizar_mp4_com_audio(
                 total, idx_voz=0, idx_trilha=1,
                 idx_sonoplastia=2 if sono_wav else None,
                 sonoplastia_wav=sono_wav,
+                cortes_trilha_s=render.cortes_trilha_m4(destino, total) or None,
                 loudnorm="loudnorm=I=-14:TP=-1.5:LRA=11",
             )
             cmd = [
