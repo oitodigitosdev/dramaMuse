@@ -27,7 +27,7 @@ from typing import Any, Iterator
 import requests
 from PIL import Image, ImageFilter
 
-from . import plano_visual, remotion_tsx
+from . import direcao_visual, plano_visual, remotion_tsx
 from .remotion_executor import rodar_comando
 from .utils import executar_http, redigir, sem_bearer, verificar_http
 
@@ -1762,6 +1762,14 @@ def preparar_assets_plano_visual(
 
     pasta = Path(pasta)
     pasta.mkdir(parents=True, exist_ok=True)
+    # Checagem local da direcao ANTES de qualquer gasto com imagens; plano
+    # legado (sem `direcao`) segue o fluxo antigo intacto.
+    _atos_pre = plano.get("atos") or []
+    _total_pre = _atos_pre[-1].get("fim_frame") if _atos_pre else None
+    direcao_visual.validar_direcao_visual(
+        plano, total_frames=_total_pre if _e_inteiro(_total_pre) else None,
+        obrigatoria=False, apos_descarte=True,
+    )
     assets_dir = public_dir / "assets"
     if assets_dir.exists():
         shutil.rmtree(assets_dir)
@@ -2179,6 +2187,12 @@ def preparar_assets_plano_visual(
             if ato.get("fundo_id") in sem_fundo:
                 ato["fundo_id"] = None
 
+    # Revalida o plano EFETIVO (apos descartes/substituicoes) antes do render.
+    direcao_visual.validar_direcao_visual(
+        plano, total_frames=_total_pre if _e_inteiro(_total_pre) else None,
+        obrigatoria=False, apos_descarte=True,
+    )
+
     (pasta / "plano_visual.json").write_text(
         json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8",
     )
@@ -2503,7 +2517,8 @@ def gerar_plano_visual(
         '{"ameaca_descricao":"...",'
         '"recortes":[{"id":"snake_case","prompt_sujeito":"...","prompt_suave":"...",'
         '"ameaca":false,"pose":null|"espreitando"|"revelacao"|"ataque"|"close_rosto"|"de_costas",'
-        '"aspect":"1:1"|"3:4"}],'
+        '"aspect":"1:1"|"3:4","entidade":"ficha_id","fase":"phase_name",'
+        '"objetos":[{"nome":"...","mao":"esquerda"|"direita"|"ambas"|"corpo"|"nenhuma"}]}],'
         '"fundos":[{"id":"snake_case","prompt_ambiente":"..."}],'
         '"atos":[{"inicio_frame":0,"fim_frame":123,"paleta":"noir"|"paper"|"crimson",'
         '"fundo_id":"snake_case"|null,"titulo":"...",'
@@ -2514,7 +2529,8 @@ def gerar_plano_visual(
         '"documento":"..."|null,"carimbo":"..."|null,'
         '"grafico":{"tipo":"relogio"|"contagem"|"linha_do_tempo"|"mapa"|"diagrama",'
         '"rotulos":["..."],"valor":"..."|123|null}|null,'
-        '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}]}\n\n'
+        '"sfx":[{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":45}]}]}'
+        f',"direcao":{{...}}}}\n\n{direcao_visual.texto_contrato()}\n\n'
         "RULES:\n"
         "- THE HUMAN CHARACTERS DRIVE THE ACTION. The threat has 3-5 poses, but the human "
         "characters named in the script perform the story's actions: whenever the narration "
@@ -2633,6 +2649,9 @@ def gerar_plano_visual(
         plano = _extrair_plano(bruto)
         _validar_plano(plano, total_frames)
         _validar_exigencias_de_historia(plano)
+        direcao_visual.validar_direcao_visual(
+            plano, captions=captions, total_frames=total_frames,
+        )
     except RuntimeError as erro:
         (pasta / "remotion_m4_raw-plano_visual-1.txt").write_text(
             bruto, encoding="utf-8",
@@ -2663,6 +2682,9 @@ def gerar_plano_visual(
             plano = _extrair_plano(bruto)
             _validar_plano(plano, total_frames)
             _validar_exigencias_de_historia(plano)
+            direcao_visual.validar_direcao_visual(
+                plano, captions=captions, total_frames=total_frames,
+            )
         except RuntimeError as erro_final:
             gastos.registrar_m4(
                 "plano_visual", uso, tentativa=2, recibo_id=recibo_id,
@@ -2747,6 +2769,12 @@ def _carregar_ou_gerar_plano(
                       "composicao e grafico; gerando de novo", flush=True)
                 caminho.unlink(missing_ok=True)
             else:
+                # Replay legado (sem `direcao`) nao regenera; com `direcao`,
+                # a ficha persistida precisa continuar valida (apos descarte).
+                direcao_visual.validar_direcao_visual(
+                    plano, captions=captions, total_frames=total_frames,
+                    obrigatoria=False, apos_descarte=True,
+                )
                 return plano, None
     plano, usos_plano = gerar_plano_visual(roteiro, captions, total_frames, key, pasta=pasta)
     caminho.write_text(json.dumps(plano, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -3303,16 +3331,22 @@ def finalizar_mp4_com_audio(
     destino = str(destino)
     tmp_out = f"{destino}.tmp.mp4"
     total = float(total_s) if total_s and total_s > 0 else _duracao_media(remotion_mp4)
+    sono_wav: str | None = None
     try:
         if bgm and os.path.isfile(bgm):
+            sono_wav = render.preparar_sonoplastia_m4(destino, total)
             grafo = render.filtro_audio(
                 total, idx_voz=0, idx_trilha=1,
+                idx_sonoplastia=2 if sono_wav else None,
+                sonoplastia_wav=sono_wav,
+                cortes_trilha_s=render.cortes_trilha_m4(destino, total) or None,
                 loudnorm="loudnorm=I=-14:TP=-1.5:LRA=11",
             )
             cmd = [
                 "ffmpeg", "-y", "-v", "error",
                 "-i", remotion_mp4,
                 "-i", bgm,
+                *(["-i", sono_wav] if sono_wav else []),
                 "-filter_complex", grafo,
                 "-map", "0:v:0", "-map", "[a]",
                 "-c:v", "copy", *render.ARGS_MP4_FINAL, "-shortest",
@@ -3339,6 +3373,7 @@ def finalizar_mp4_com_audio(
             )
         os.replace(tmp_out, destino)
     finally:
+        render.limpar_sonoplastia(sono_wav)
         if os.path.exists(tmp_out):
             os.unlink(tmp_out)
     return destino

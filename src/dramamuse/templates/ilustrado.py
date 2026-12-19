@@ -10,6 +10,7 @@ import tempfile
 from pathlib import Path
 
 from .animado import _copiar_video_atomico, _video_final_valido
+from .props_validacao import validar_props_antes_do_render
 
 RAIZ = Path(__file__).resolve().parents[3]
 SCRIPTS = RAIZ / "scripts"
@@ -197,6 +198,8 @@ def _montar_kit(pasta_cache: Path, template: str, piloto, kit: Path) -> None:
         remotion_m4.KIT_DIR, kit,
         ignore=shutil.ignore_patterns("node_modules", ".remotion"),
     )
+    # Recursos citados sao conferidos no caminho real sob `public/` pela
+    # validacao central de `remotion_executor.executar_render`, antes do render.
     public = kit / "public" / template
     (public / "img").mkdir(parents=True, exist_ok=True)
     for png in sorted((pasta_cache / "img").glob("*.png")):
@@ -311,6 +314,19 @@ def renderizar_ilustrado(pasta: str, roteiro: dict, *, template: str,
             "metricas": metricas,
             **({"custo_runware": custo_runware} if custo_runware is not None else {}),
         }
+
+    # Antes do render (a previa so-props acima nao e bloqueada): props do
+    # disco precisam cobrir a narracao medida desta rodada. A composicao
+    # cartao/marcas ja foi validada na origem (direcao/piloto); a fronteira
+    # do executor a reconfere nas props realmente entregues.
+    props_disco = json.loads(caminho_props.read_text(encoding="utf-8"))
+    validar_props_antes_do_render(
+        props_disco,
+        duracao_narracao_s=float(narracao.get("duracao_s") or 0.0) or None,
+        palavras_esperadas=len(narracao.get("palavras") or []) or None,
+        template=template,
+        faixa_s=(float(piloto.MIN_DURACAO_S), float(piloto.MAX_DURACAO_S)),
+        composicao=False)
 
     from .. import remotion_m4
 

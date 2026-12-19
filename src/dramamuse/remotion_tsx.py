@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Any
 
@@ -108,6 +109,14 @@ ALTURA_MINIMA_APOIO = FRACAO_MINIMA_APOIO * (FAIXA_PALCO_BASE - FAIXA_PALCO_TOPO
 FRACAO_MINIMA_BURACO_FUNDO = 0.006
 LARGURA_MINIMA_BURACO_FUNDO = 0.08
 ALTURA_MINIMA_BURACO_FUNDO = 0.72
+# Corpo cortado flutuando: a base visivel do alfa ate esta distancia do chao
+# do palco nao esta apoiada — o reenquadro ganha sombra gradual inferior local.
+DISTANCIA_BASE_FLUTUANTE = 24.0
+# Tokens direcionais de identidade (sinal trocado pelo espelho: cicatriz de um
+# lado, pinta num olho, mao que carrega o objeto).
+_TOKENS_DIRECIONAIS = frozenset({
+    "left", "right", "esquerda", "direita", "esquerdo", "direito",
+})
 _PALAVRAS_LIGACAO = frozenset({
     "the", "a", "an", "of", "for", "in", "on", "to", "and", "or", "but", "with",
     "at", "by", "from", "that", "is", "was", "were", "her", "his", "its", "their",
@@ -130,6 +139,217 @@ def _dividir_documento(texto: str) -> tuple[str, str, str | None]:
         if len(partes) == 2:
             return "DOSSIER", partes[0], partes[1]
     return "CASE FILE", limpo or "CLASSIFIED", None
+
+
+def _norm_direcao(valor: Any) -> str:
+    """Normaliza texto do contrato de direcao como o validador (sem acento)."""
+    texto = unicodedata.normalize("NFKD", str(valor or ""))
+    texto = "".join(c for c in texto if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", " ", texto.lower()).strip()
+
+
+def _intervalo_sobrepoe(
+    inicio: int, fim: int, intervalos: list[tuple[int, int]],
+) -> bool:
+    return any(ini < fim and inicio < fim_iv for ini, fim_iv in intervalos)
+
+
+def _resumo_direcao(plano: dict[str, Any]) -> dict[str, Any]:
+    """Resumo read-only do contrato novo (`direcao`, worker 185126).
+
+    Le `entidades[].fases[].recortes`, `entidade`/`fase`/`objetos` por recorte,
+    `gancho` (+`retorno`), `ancoras` e `acoes_decisivas` (preparo/contato/
+    resultado). Plano legado SEM `direcao` devolve `atual=False` e conjuntos
+    vazios: espelho, loop do fecho e apoio seguem o comportamento historico.
+
+    `sensivel`: recorte cuja identidade tem lado — ficha/roupa/acessorio fixo
+    com token direcional, qualquer acessorio fixo, ou objeto carregado numa
+    mao (esquerda/direita). Espelhar inverte esses sinais.
+    `intervalos_criticos`: gancho/retorno, ancoras e preparo/contato/resultado
+    das acoes decisivas. `intervalos_fecho`: resultado, contato e retorno.
+    """
+    vazio: dict[str, Any] = {
+        "atual": False,
+        "entidade_por_recorte": {},
+        "fase_por_recorte": {},
+        "sensivel": set(),
+        "intervalos_criticos": [],
+        "intervalos_fecho": [],
+    }
+    if not isinstance(plano, dict):
+        return vazio
+    direcao = plano.get("direcao")
+    if not isinstance(direcao, dict):
+        return vazio
+    recortes = {
+        str(r["id"]): r for r in (plano.get("recortes") or [])
+        if isinstance(r, dict) and isinstance(r.get("id"), str)
+    }
+    entidades = {
+        str(e["id"]): e for e in (direcao.get("entidades") or [])
+        if isinstance(e, dict) and isinstance(e.get("id"), str)
+    }
+    entidade_por_recorte: dict[str, str] = {}
+    fase_por_recorte: dict[str, str] = {}
+    for eid, ent in entidades.items():
+        for fase in ent.get("fases") or []:
+            if not isinstance(fase, dict):
+                continue
+            for rid in fase.get("recortes") or []:
+                if isinstance(rid, str):
+                    entidade_por_recorte.setdefault(rid, eid)
+                    if isinstance(fase.get("nome"), str):
+                        fase_por_recorte.setdefault(rid, fase["nome"])
+    # Os campos do proprio recorte vencem o mapa das fases (o validador exige
+    # que coincidam; na montagem nao se revalida, so se le).
+    for rid, recorte in recortes.items():
+        if isinstance(recorte.get("entidade"), str) and recorte["entidade"]:
+            entidade_por_recorte[rid] = recorte["entidade"]
+        if isinstance(recorte.get("fase"), str) and recorte["fase"]:
+            fase_por_recorte[rid] = recorte["fase"]
+
+    def _mao_direcional(recorte: dict[str, Any]) -> bool:
+        for item in recorte.get("objetos") or []:
+            mao = item.get("mao") if isinstance(item, dict) else None
+            if mao in ("esquerda", "direita"):
+                return True
+        return False
+
+    sensivel: set[str] = set()
+    for rid, eid in entidade_por_recorte.items():
+        ent = entidades.get(eid) or {}
+        fixos = [
+            str(v) for v in (ent.get("acessorios_fixos") or [])
+            if isinstance(v, str) and v.strip()
+        ]
+        textos = " ".join(
+            [str(ent.get("ficha") or ""), str(ent.get("roupa") or ""), *fixos]
+        )
+        direcional = bool(set(_norm_direcao(textos).split()) & _TOKENS_DIRECIONAIS)
+        recorte = recortes.get(rid) or {}
+        if fixos or direcional or _mao_direcional(recorte):
+            sensivel.add(rid)
+
+    criticos: list[tuple[int, int]] = []
+    fecho: list[tuple[int, int]] = []
+
+    def _intervalo(dono: Any) -> tuple[int, int] | None:
+        if not isinstance(dono, dict):
+            return None
+        ini, fim = dono.get("inicio_frame"), dono.get("fim_frame")
+        if isinstance(ini, int) and isinstance(fim, int) and fim > ini:
+            return (ini, fim)
+        return None
+
+    gancho = direcao.get("gancho") if isinstance(direcao.get("gancho"), dict) else {}
+    for dono in (gancho, gancho.get("retorno") if isinstance(gancho, dict) else None):
+        iv = _intervalo(dono)
+        if iv:
+            criticos.append(iv)
+            if dono is (gancho.get("retorno") if isinstance(gancho, dict) else None):
+                fecho.append(iv)
+    for ancora in direcao.get("ancoras") or []:
+        iv = _intervalo(ancora)
+        if iv:
+            criticos.append(iv)
+    for acao in direcao.get("acoes_decisivas") or []:
+        if not isinstance(acao, dict):
+            continue
+        for chave in ("preparo", "resultado"):
+            iv = _intervalo(acao.get(chave))
+            if iv:
+                criticos.append(iv)
+                if chave == "resultado":
+                    fecho.append(iv)
+        contato = acao.get("contato")
+        frame = contato.get("frame") if isinstance(contato, dict) else None
+        if isinstance(frame, int) and not isinstance(frame, bool):
+            criticos.append((frame, frame + 1))
+            fecho.append((frame, frame + 1))
+    return {
+        "atual": True,
+        "entidade_por_recorte": entidade_por_recorte,
+        "fase_por_recorte": fase_por_recorte,
+        "sensivel": sensivel,
+        "intervalos_criticos": criticos,
+        "intervalos_fecho": fecho,
+    }
+
+
+def _objetos_por_recorte(plano: dict[str, Any]) -> dict[str, set[str]]:
+    """Nomes normalizados dos objetos carregados por recorte (contrato)."""
+    saida: dict[str, set[str]] = {}
+    for recorte in (plano or {}).get("recortes") or []:
+        if not isinstance(recorte, dict) or not isinstance(recorte.get("id"), str):
+            continue
+        nomes: set[str] = set()
+        for item in recorte.get("objetos") or []:
+            nome = item.get("nome") if isinstance(item, dict) else item
+            if isinstance(nome, str) and nome.strip():
+                nomes.add(_norm_direcao(nome))
+        if nomes:
+            saida[recorte["id"]] = nomes
+    return saida
+
+
+def _filtrar_apoio_duplicado(
+    rid_principal: str,
+    apoio: list[Any],
+    objetos_por_recorte: dict[str, set[str]] | None = None,
+) -> list[str]:
+    """Apoio nunca repete a figura principal, outro apoio ou o mesmo objeto.
+
+    Duplicado por id (legado incluso) ou por objeto carregado normalizado
+    (contrato novo): o primeiro a aparecer fica, os demais nao entram.
+    """
+    objetos_por_recorte = objetos_por_recorte or {}
+    vistos: set[str] = set()
+    nomes = set(objetos_por_recorte.get(rid_principal, set()))
+    saida: list[str] = []
+    for bruto in apoio or []:
+        aid = str(bruto)
+        if not aid or aid == rid_principal or aid in vistos:
+            continue
+        nomes_aid = objetos_por_recorte.get(aid, set())
+        if nomes_aid & nomes:
+            continue
+        vistos.add(aid)
+        nomes.update(nomes_aid)
+        saida.append(aid)
+    return saida
+
+
+def _normalizar_contagem(
+    rotulos_brutos: Any, valor_bruto: Any,
+) -> tuple[list[str], int | None]:
+    """Grafico `contagem` coerente apesar do kit (so exibe `rotulos[0]`).
+
+    O `ExplainerGraphic` do kit anima o numero ate `valor` e imprime apenas
+    o PRIMEIRO rotulo: `valor=2, rotulos=[FIRST, SECOND]` virava "2 / FIRST".
+    Como nao ha prop para sequencia de rotulos, suprimimos os rotulos e
+    geramos o valor estatico coerente: inteiro positivo do `valor` quando
+    numerico, senao a quantidade de rotulos sequenciais do plano. Sem nenhum
+    dos dois, devolve `( [], None)` e o grafico nao entra. Vale tambem para
+    plano legado (sem `direcao`): o kit e o mesmo.
+    """
+    rotulos = [
+        str(r).strip() for r in (rotulos_brutos or [])
+        if isinstance(r, str) and str(r).strip()
+    ] if isinstance(rotulos_brutos, (list, tuple)) else []
+    alvo: int | None = None
+    if isinstance(valor_bruto, bool):
+        alvo = None
+    elif isinstance(valor_bruto, int) and valor_bruto > 0:
+        alvo = valor_bruto
+    elif isinstance(valor_bruto, float) and valor_bruto > 0 and float(valor_bruto).is_integer():
+        alvo = int(valor_bruto)
+    elif isinstance(valor_bruto, str):
+        achado = re.search(r"\d+", valor_bruto)
+        if achado and int(achado.group()) > 0:
+            alvo = int(achado.group())
+    if alvo is None and rotulos:
+        alvo = len(rotulos)
+    return ([], alvo)
 
 
 def _from_para_entrada(entrada: str, indice_batida: int, composicao: str) -> str:
@@ -435,6 +655,52 @@ def _caixa_visivel(sticker: dict[str, Any]) -> tuple[float, float, float, float]
     )
 
 
+def _precisa_sombra_inferior(sticker: dict[str, Any]) -> bool:
+    """True quando o alfa termina cortado e a base visivel flutua sem apoio.
+
+    A caixa do sticker e a do bbox do alfa: se a base dela fica a mais de
+    `DISTANCIA_BASE_FLUTUANTE` do chao do palco, a figura termina numa linha
+    horizontal no meio do quadro (punch fechado no tronco, heroi alto demais
+    para as faixas). Recorte de fundo (`background`, respiro de profundidade)
+    e heroi apoiado na base nao levam a sombra.
+    """
+    if sticker.get("background"):
+        return False
+    try:
+        base = float(sticker["y"]) + float(sticker["height"]) / 2
+    except (KeyError, TypeError, ValueError):
+        return False
+    return base < FAIXA_PALCO_BASE - DISTANCIA_BASE_FLUTUANTE
+
+
+def _jsx_sombra_inferior(
+    sticker: dict[str, Any], z_index: int | None = None,
+) -> str:
+    """Vinheta/sombra gradual inferior local (CSS) sob o corte horizontal.
+
+    Faixa de 30% da altura do sticker, ancorada na base visivel, com
+    gradiente transparente -> preto. Nao tenta seguir rotacao/flutuacao do
+    kit (amplitude pequena frente ao degradê suave), so ancora a borda
+    cortada no palco em vez de deixa-la flutuando seca.
+    """
+    if not _precisa_sombra_inferior(sticker):
+        return ""
+    largura = float(sticker["width"])
+    altura = float(sticker["height"])
+    esquerda = float(sticker["x"]) - largura / 2
+    faixa = max(1.0, altura * 0.30)
+    topo = float(sticker["y"]) + altura / 2 - faixa
+    z = int(sticker["zIndex"]) if z_index is None else int(z_index)
+    return (
+        '\n          <div data-sombra-inferior="true" style={{'
+        f' position: "absolute", left: {esquerda:.2f}, top: {topo:.2f},'
+        f' width: {largura:.2f}, height: {faixa:.2f}, zIndex: {z},'
+        ' pointerEvents: "none",'
+        ' background: "linear-gradient(to top, rgba(0,0,0,0.55) 0%,'
+        ' rgba(0,0,0,0) 100%)" }} />'
+    )
+
+
 def _colide_com(
     caixa: tuple[float, float, float, float],
     evitar: list[tuple[float, float, float, float]] | None,
@@ -629,6 +895,13 @@ def _reenquadrar_sticker(
             return None
         return novo
     if variante == "espelho":
+        # Contrato novo: espelhar inverte sinais de identidade (cicatriz/pinta
+        # de um lado, acessorio fixo, objeto numa mao) e, em plano critico
+        # (gancho/ancora/acao decisiva), ainda repetiria a figura espelhada.
+        # O gerador marca `_identidade_sensivel`/`_plano_critico` no heroi;
+        # sem a marca (legado) o espelho historico segue valendo.
+        if sticker.get("_identidade_sensivel") or sticker.get("_plano_critico"):
+            return None
         # Rodada 9: espelho + deslocamento grande. O centro vai para o lado
         # oposto do quadro (nunca encosta na margem) e a altura pode ate
         # crescer um pouco; encolher o heroi e proibido.
@@ -800,6 +1073,7 @@ def _jsx_reenquadro(
         f"            cameraFrames={{{camera_frames}}}\n"
         f"            cameraStart={{{camera_start}}}\n"
         "          />"
+        + _jsx_sombra_inferior(sticker, z_index)
     )
 
 
@@ -865,6 +1139,7 @@ def _jsx_cutout_segmento(
         f"            cameraFrames={{{camera_frames}}}\n"
         f"            cameraStart={{{camera_start}}}\n"
         "          />"
+        + _jsx_sombra_inferior(sticker)
     )
 
 
@@ -1003,7 +1278,9 @@ def _layout_batida(
         return arquivos_recorte.get(rid, f"assets/{rid}.png")
 
     rid = str(batida["recorte"])
-    apoio = [str(aid) for aid in (batida.get("apoio") or [])]
+    # Apoio duplicado (mesma figura do heroi ou repetida) nao entra: sem
+    # duplicar a figura no palco nem o entulho de composicao ele gera.
+    apoio = _filtrar_apoio_duplicado(rid, list(batida.get("apoio") or []))
     escala = str(batida.get("escala") or "hero")
     entrada = str(batida.get("entrada") or "drift")
     composicao = str(
@@ -1589,6 +1866,10 @@ def _gerar_tsx_e_trechos(
         for item in (plano.get("recortes") or [])
         if isinstance(item, dict) and item.get("ameaca") is True
     }
+    # Contrato novo (direcao): so leitura. Sem `direcao` fica o resumo vazio
+    # e todas as travas de identidade/fecho/apoio-por-objeto ficam inertes.
+    resumo_direcao = _resumo_direcao(plano)
+    objetos_por_recorte = _objetos_por_recorte(plano)
 
     for indice_ato, ato in enumerate(atos):
         ato_inicio = int(ato["inicio_frame"])
@@ -1681,10 +1962,31 @@ def _gerar_tsx_e_trechos(
                 and bool(recorte_batida)
                 and recorte_batida not in ids_ameaca
             )
+            # Contrato novo: o loop do fecho nao troca o recorte da acao
+            # final pelo gancho (primeiro plano) quando isso muda o estado —
+            # entidade/fase diferentes, ou a batida e resultado/contato de uma
+            # acao decisiva ou o retorno da pista do gancho. Mesmo
+            # entidade+fase (e fora dessas evidencias) o loop segue valendo.
+            # Legado sem `direcao`: `fecho_muda_estado` fica False.
+            fecho_muda_estado = False
+            if eh_fecho and resumo_direcao["atual"] and recorte_batida:
+                ent_por = resumo_direcao["entidade_por_recorte"]
+                fase_por = resumo_direcao["fase_por_recorte"]
+                ent_fim, ent_ini = ent_por.get(recorte_batida), ent_por.get(recorte_primeiro)
+                fase_fim, fase_ini = fase_por.get(recorte_batida), fase_por.get(recorte_primeiro)
+                fecho_muda_estado = bool(
+                    (ent_fim and ent_ini and ent_fim != ent_ini)
+                    or (fase_fim and fase_ini and fase_fim != fase_ini)
+                    or _intervalo_sobrepoe(
+                        b_inicio, b_fim, resumo_direcao["intervalos_fecho"],
+                    )
+                )
+            fecho_protegido = (
+                fecho_mostra_ameaca or loop_troca_por_ameaca or fecho_muda_estado
+            )
             if (
                 eh_fecho
-                and not fecho_mostra_ameaca
-                and not loop_troca_por_ameaca
+                and not fecho_protegido
                 and isinstance(primeira_batida_plano, dict)
             ):
                 # Regra 12: fecha repetindo o enquadramento do primeiro plano
@@ -1699,6 +2001,17 @@ def _gerar_tsx_e_trechos(
                     "escala": primeira_batida_plano.get("escala") or "hero",
                     "entrada": primeira_batida_plano.get("entrada") or batida.get("entrada"),
                 }
+            # Apoio duplicado por objeto carregado (contrato) nao sobrepoe o
+            # heroi: mesmo objeto no principal e no apoio = figura repetida.
+            # O layout tambem filtra duplicado por id (legado incluso).
+            if objetos_por_recorte:
+                apoio_filtrado = _filtrar_apoio_duplicado(
+                    str(batida_layout.get("recorte") or ""),
+                    list(batida_layout.get("apoio") or []),
+                    objetos_por_recorte,
+                )
+                if apoio_filtrado != list(batida_layout.get("apoio") or []):
+                    batida_layout = {**batida_layout, "apoio": apoio_filtrado}
             # Rodada 12: a batida so e corte quando o enquadramento efetivo
             # (recorte, caixa x/y/largura/altura e espelho) muda em relacao ao
             # ultimo trecho exibido. Mesmo enquadramento continuando anima com
@@ -1710,7 +2023,7 @@ def _gerar_tsx_e_trechos(
                 # exceto quando o fecho e a propria revelacao da ameaca.
                 indice_global=(
                     indice_global
-                    if fecho_mostra_ameaca or loop_troca_por_ameaca
+                    if fecho_protegido
                     else (0 if eh_fecho else indice_global)
                 ),
                 eh_fecho=eh_fecho,
@@ -1718,6 +2031,16 @@ def _gerar_tsx_e_trechos(
                 caixas_alfa=caixas_alfa,
                 topo_minimo=topo_cabecalho if cabecalho_visivel else None,
             )
+            # Contrato novo: marca o heroi sensivel/critico para o
+            # reenquadramento recusar `espelho` (identidade invertida /
+            # figura repetida em plano critico). Legado: nenhuma marca.
+            if resumo_direcao["atual"] and stickers:
+                if str(stickers[0]["_id"]) in resumo_direcao["sensivel"]:
+                    stickers[0]["_identidade_sensivel"] = True
+                if _intervalo_sobrepoe(
+                    b_inicio, b_fim, resumo_direcao["intervalos_criticos"],
+                ):
+                    stickers[0]["_plano_critico"] = True
             # Mesmo recorte continuando a partir de um trecho que NAO era
             # reenquadro interno: FLIP, animacao (nao e corte), mesmo que a
             # caixa mude de tamanho (ex.: 848 -> 692 px ao entrar na dupla).
@@ -1784,8 +2107,7 @@ def _gerar_tsx_e_trechos(
                 camada_camera_start = b_rel
                 if (
                     eh_fecho
-                    and not fecho_mostra_ameaca
-                    and not loop_troca_por_ameaca
+                    and not fecho_protegido
                     and total_batidas > 1
                 ):
                     # Loop: o ultimo quadro tem o mesmo zoom do primeiro (1.00).
@@ -1813,6 +2135,7 @@ def _gerar_tsx_e_trechos(
                     "            cameraFrames={__ATO_DUR__}\n"
                     f"            cameraStart={{{camada_camera_start}}}\n"
                     "          />"
+                    + _jsx_sombra_inferior(st)
                 )
 
             grafico = batida.get("grafico")
@@ -1902,10 +2225,21 @@ def _gerar_tsx_e_trechos(
             if tem_grafico_batida:
                 rotulos = [str(r) for r in (grafico.get("rotulos") or [])]
                 valor = grafico.get("valor")
+                if grafico.get("tipo") == "contagem":
+                    # Kit so exibe rotulos[0] com o numero final ("2/FIRST"):
+                    # suprime rotulos e fica o valor coerente (ver helper).
+                    # Sem valor nem rotulos sequenciais, o grafico nao entra.
+                    rotulos, valor = _normalizar_contagem(
+                        grafico.get("rotulos"), grafico.get("valor"),
+                    )
+                    if valor is None:
+                        tem_grafico_batida = False
                 # Regra 12: o grafico entra no maior vazio; se nem a versao
                 # compacta cabe sem cobrir figura, ele nao entra.
                 escolhido = None
-                for largura_graf in (620, 520, 420, 380, 340, 300):
+                for largura_graf in (
+                    (620, 520, 420, 380, 340, 300) if tem_grafico_batida else ()
+                ):
                     regiao = _maior_regiao_livre(
                         stickers, largura_graf, largura_graf * 0.9,
                     )

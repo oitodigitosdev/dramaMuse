@@ -19,6 +19,7 @@ from typing import TypedDict
 
 from . import abertura
 from . import alinhamento
+from . import plano_causal
 from . import custo
 from . import imagens_episodio
 from . import legenda
@@ -601,6 +602,95 @@ def problemas_duracao_formato(dados: dict, formato: dict) -> list[str]:
     minimo, maximo = formato["duracao_s"]
     return [f"duracao_formato: {palavras} palavras fora de {alvo[0]}-{alvo[1]} "
             f"para {formato['template']} em {minimo:g}-{maximo:g}s"]
+
+
+_IDIOMAS_CONHECIDOS = {
+    "en": "en", "eng": "en", "english": "en", "inglês": "en", "ingles": "en",
+    "pt": "pt", "por": "pt", "portuguese": "pt", "português": "pt", "portugues": "pt",
+}
+
+
+def _idioma_declarado(roteiro: dict) -> str | None:
+    """Idioma declarado no roteiro/metadados, normalizado; None sem declaração."""
+    fontes = [roteiro, roteiro.get("metadados") or {}]
+    for fonte in fontes:
+        if not isinstance(fonte, dict):
+            continue
+        for campo in ("idioma", "lingua", "língua", "language", "lang"):
+            valor = fonte.get(campo)
+            if isinstance(valor, str) and valor.strip():
+                tokens = re.findall(r"[0-9a-zà-ÿ]+", valor.strip().casefold())
+                if tokens:
+                    return _IDIOMAS_CONHECIDOS.get(tokens[0], tokens[0])
+    return None
+
+
+def _problema_idioma(dados: dict, ct) -> str | None:
+    """Problema de idioma so quando o roteiro declara um idioma diferente."""
+    declarado = _idioma_declarado(dados)
+    esperado = {"en_folclore": "en", "en_modelado": "en", "pt_40s": "pt"}.get(
+        getattr(ct, "nome", ""))
+    if declarado and esperado and declarado != esperado:
+        return (f"idioma declarado {declarado!r} nao bate com o perfil {ct.nome} "
+                f"(esperado {esperado!r})")
+    return None
+
+
+def problemas_e0(dados: dict, template: str, formato: dict | None, ct) -> list[str]:
+    """Compatibilidade video+roteiro+recursos, com as regras reais ja existentes.
+
+    Idioma so quando declarado; duracao pela velocidade medida da voz quando
+    o contrato a tem, senao pela faixa editorial do formato; composicao da
+    pergunta/ordem pelas regras de `problemas_composicao`. Sem regra nova.
+    """
+    problemas: list[str] = []
+    problema_idioma = _problema_idioma(dados, ct)
+    if problema_idioma:
+        problemas.append(problema_idioma)
+    if formato is not None:
+        pps = getattr(ct, "palavras_por_s", None) if ct is not None else None
+        duracao = formato.get("duracao_s")
+        if pps and duracao:
+            lenta, rapida = pps
+            palavras = _palavras(dados)
+            curta, longa = palavras / rapida, palavras / lenta
+            if not (duracao[0] <= curta and longa <= duracao[1]):
+                problemas.append(
+                    f"duracao estimada pela voz ({palavras} palavras a "
+                    f"{lenta:g}-{rapida:g} palavras/s ~ {curta:.0f}-{longa:.0f}s) "
+                    f"fora de {duracao[0]:g}-{duracao[1]:g}s para {formato['template']}")
+        else:
+            problemas += problemas_duracao_formato(dados, formato)
+    problemas += problemas_composicao(dados, template)
+    return problemas
+
+
+def _exigir_e0(roteiro: dict, template: str, formato: dict | None, ct,
+               dry_run: bool) -> None:
+    """Recusa antes de TTS/imagens; dry-run (previa offline) passa.
+
+    Modelado mantem a flexibilidade de duracao/composicao, mas idioma
+    declarado divergente ainda e recusado. Com formato piloto, a escolha
+    obrigatoria precisa vir no proprio roteiro: retomada sem ela nao e
+    relabelada com a escolha corrente.
+    """
+    if dry_run:
+        return
+    from . import recuperacao as rec
+    cabeca = ("compatibilidade recusada antes de TTS/imagens "
+              f"({template}/{(roteiro.get('roteiro_template') or {}).get('template', '?')}): ")
+    if eh_modelado(roteiro):
+        problema_idioma = _problema_idioma(roteiro, ct)
+        if problema_idioma:
+            raise rec.Permanente(cabeca + problema_idioma)
+        return
+    if formato is not None and not roteiro.get("roteiro_template"):
+        raise rec.Permanente(
+            cabeca + "sem roteiro_template no roteiro: escolha obrigatoria "
+            "ausente; a retomada nao e relabelada")
+    problemas = problemas_e0(roteiro, template, formato, ct)
+    if problemas:
+        raise rec.Permanente(cabeca + "; ".join(problemas))
 
 
 def _exigir_duracao_estimada(roteiro: dict, ct, origem: str) -> None:
@@ -1395,13 +1485,16 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
 
     narracao: dict = {}
 
-    def gravar(dados: dict) -> None:
+    def _exigir_sem_conflito_roteiro_template(dados: dict) -> None:
         salvo = dados.get("roteiro_template")
         if salvo is not None and salvo != roteiro_template_info:
             raise ValueError(
                 "roteiro.json e roteiro_template.json conflitam em "
                 f"roteiro_template: roteiro={salvo!r} registro="
                 f"{roteiro_template_info!r}; a retomada nao e relabelada")
+
+    def gravar(dados: dict) -> None:
+        _exigir_sem_conflito_roteiro_template(dados)
         dados["roteiro_template"] = roteiro_template_info
         gravar_roteiro(pasta, dados)
 
@@ -1409,6 +1502,16 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
     # Abertura: roteiro novo do en_folclore. O dry-run nao passa por esses portoes.
     avulso = bool(ct.tomadas)
     gate_local = ct.tomadas and not dry_run and (roteiro_avulso is None or formato is not None)
+    # E1: plano causal so na geracao nova inventada EN (via real, sem avulso
+    # legado/modelado/dry-run). Reusa as correcoes do portao local, antes do Jev.
+    gate_e1 = bool(ct.tomadas and not dry_run and roteiro_avulso is None)
+    historico_e1: dict[str, list] = {}
+
+    def _historico_e1() -> list:
+        if "v" not in historico_e1:
+            historico_e1["v"] = plano_causal.carregar_historico(
+                os.path.dirname(os.path.abspath(pasta)), pasta)
+        return historico_e1["v"]
 
     def _contexto_jev() -> str:
         return _continuidade_da_pasta(pasta)
@@ -1443,8 +1546,13 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
             problemas += abertura.checar_gancho_forte(dados)
             if formato is not None:
                 problemas += abertura.problemas_abertura_piloto(dados)
-                problemas += problemas_duracao_formato(dados, formato)
-                problemas += problemas_composicao(dados, template)
+            # Sem formato (espelho novo) tambem: `problemas_e0` com
+            # `formato=None` so soma idioma/composicao, antes do Jev.
+            problemas += problemas_e0(dados, template, formato, ct)
+            if gate_e1:
+                problemas += plano_causal.validar_plano_causal(
+                    dados, formato=formato, template_video=template,
+                    historico=_historico_e1())
             gancho = dados.get("gancho_tela")
             texto_gancho = (str(gancho.get("texto") or "").strip()
                             if isinstance(gancho, dict)
@@ -1476,6 +1584,10 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
                     raise rec.Permanente(
                         "roteiro modelado fora da abertura minima: "
                         + "; ".join(minimos))
+                problema_idioma = _problema_idioma(dados, ct)
+                if problema_idioma:
+                    raise rec.Permanente(
+                        "roteiro modelado incompativel: " + problema_idioma)
             else:
                 locais = _problemas_locais(dados)
                 if locais:
@@ -1557,6 +1669,7 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
                 _exigir_recibo_vigente(pasta, roteiro, dry_run)
         else:
             _julgar_script(roteiro, False)
+        _exigir_e0(roteiro, template, formato, ct, dry_run)
         gravar(roteiro)
         roteiro_novo = False
     elif (reaproveitar or retomando) and os.path.exists(roteiro_path):
@@ -1576,8 +1689,10 @@ def _gerar_episodio_corpo(pasta: str, tema: str, voz: str | None = None,
         else:
             # O normalizador preserva os campos da cena: RAW e efetivo ficam
             # equivalentes e o recibo Jev vale nos dois.
+            _exigir_sem_conflito_roteiro_template(roteiro)
             _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run, somente_cache=True)
             roteiro = _normalizar_roteiro(roteiro, tema)
+            _exigir_e0(roteiro, template, formato, ct, dry_run)
             _exigir_jev_para_reaproveitar(pasta, roteiro, dry_run=dry_run)
             if roteiro.get("roteiro_template") != roteiro_template_info:
                 gravar(roteiro)

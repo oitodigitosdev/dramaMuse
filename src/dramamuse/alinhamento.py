@@ -14,6 +14,7 @@ import threading
 import unicodedata
 from pathlib import Path
 
+from . import integridade_fala
 from .utils import redigir
 
 MODELO_PADRAO = "base.en"
@@ -326,9 +327,23 @@ def _particionar_sem_colisao_stem(itens: list[tuple[int, list[str], str]]) -> li
 
 
 def _registrar_fracoes(resultados: list[list[dict] | None],
-                       fracoes: list[float | None]) -> None:
+                       fracoes: list[float | None],
+                       evidencias: dict[str, tuple[list[str], str, bool]] | None = None,
+                       ) -> None:
     _ESTADO_LOTE.ultimo_resultado = resultados
     _ESTADO_LOTE.ultimas_fracoes = list(fracoes)
+    _ESTADO_LOTE.evidencias_whisper = dict(evidencias or {})
+
+
+def _evidencia_whisper_cena(palavras: list[str],
+                            whisper_palavras: list[dict]) -> tuple[list[str], str, bool]:
+    """(palavras do Whisper como ouvidas, ultima palavra da fala, casou no fim)."""
+    ouvidas = integridade_fala.normalizar_palavras(
+        " ".join(str(w.get("norm") or "") for w in whisper_palavras))
+    tokens_fala = integridade_fala.normalizar_palavras(" ".join(palavras))
+    ultima = tokens_fala[-1] if tokens_fala else ""
+    casada = bool(ultima and ouvidas and ouvidas[-1] == ultima)
+    return ouvidas, ultima, casada
 
 
 def ultimas_fracoes(resultados: list[list[dict] | None]) -> list[float | None]:
@@ -346,8 +361,9 @@ def alinhar_varias(pares: list[tuple[str, str]]) -> list[list[dict] | None]:
     """
     resultados: list[list[dict] | None] = [None] * len(pares)
     fracoes: list[float | None] = [None] * len(pares)
+    evidencias: dict[str, tuple[list[str], str, bool]] = {}
     if not pares:
-        _registrar_fracoes(resultados, fracoes)
+        _registrar_fracoes(resultados, fracoes, evidencias)
         return resultados
 
     itens_validos: list[tuple[int, list[str], str]] = []
@@ -362,23 +378,23 @@ def alinhar_varias(pares: list[tuple[str, str]]) -> list[list[dict] | None]:
         itens_validos.append((idx, palavras, os.path.abspath(caminho)))
 
     if not itens_validos:
-        _registrar_fracoes(resultados, fracoes)
+        _registrar_fracoes(resultados, fracoes, evidencias)
         return resultados
 
     binario = _binario_whisper()
     if not binario:
         _aviso("binario whisper ausente; usando alinhamento estimado")
-        _registrar_fracoes(resultados, fracoes)
+        _registrar_fracoes(resultados, fracoes, evidencias)
         return resultados
     info_modelo = _modelo_whisper()
     if info_modelo is None:
         _aviso("modelo whisper invalido; usando alinhamento estimado")
-        _registrar_fracoes(resultados, fracoes)
+        _registrar_fracoes(resultados, fracoes, evidencias)
         return resultados
     modelo, model_dir, caminho_modelo = info_modelo
     if not caminho_modelo.is_file():
         _aviso(f"modelo whisper {modelo} ausente em {caminho_modelo}; usando alinhamento estimado")
-        _registrar_fracoes(resultados, fracoes)
+        _registrar_fracoes(resultados, fracoes, evidencias)
         return resultados
 
     for lote in _particionar_sem_colisao_stem(itens_validos):
@@ -403,8 +419,13 @@ def alinhar_varias(pares: list[tuple[str, str]]) -> list[list[dict] | None]:
                 )
                 resultados[idx] = marcas
                 fracoes[idx] = fracao
+                try:
+                    evidencias[sha256_arquivo(caminho)] = _evidencia_whisper_cena(
+                        palavras, whisper_palavras)
+                except OSError:
+                    pass
 
-    _registrar_fracoes(resultados, fracoes)
+    _registrar_fracoes(resultados, fracoes, evidencias)
     return resultados
 
 
@@ -425,6 +446,54 @@ def sha256_arquivo(caminho: str | os.PathLike[str]) -> str:
     return h.hexdigest()
 
 
+def _palavras_whisper_de_info(info: dict) -> list[str] | None:
+    bruto = None
+    for chave in ("palavras_whisper_normalizadas", "palavras_whisper", "palavras_ouvidas"):
+        if chave in info:
+            bruto = info[chave]
+            break
+    if bruto is None:
+        return None
+    if isinstance(bruto, str):
+        return integridade_fala.normalizar_palavras(bruto)
+    if isinstance(bruto, (list, tuple)):
+        partes: list[str] = []
+        for item in bruto:
+            if isinstance(item, dict):
+                partes.append(str(item.get("word") or item.get("norm") or ""))
+            else:
+                partes.append(str(item))
+        return integridade_fala.normalizar_palavras(" ".join(partes))
+    return None
+
+
+def _enriquecimento_whisper(info: dict, sha_audio: str | None) -> tuple[bool, list[str]] | None:
+    """(ultima_palavra_casada, palavras_whisper_normalizadas) ou None sem evidencia."""
+    ouvidas = _palavras_whisper_de_info(info)
+    casada_explicita = info.get("ultima_palavra_casada")
+    if ouvidas is None and not isinstance(casada_explicita, bool):
+        evidencias = getattr(_ESTADO_LOTE, "evidencias_whisper", None)
+        if sha_audio and isinstance(evidencias, dict) and sha_audio in evidencias:
+            ouvidas_lote, _ultima, casada_lote = evidencias[sha_audio]
+            return bool(casada_lote), list(ouvidas_lote)
+        return None
+    if ouvidas is None:
+        ouvidas = []
+    if isinstance(casada_explicita, bool):
+        return casada_explicita, ouvidas
+    texto_fala = ""
+    for chave in ("fala", "texto", "ultima_palavra_roteiro", "ultima_palavra"):
+        valor = info.get(chave)
+        if isinstance(valor, str) and valor.strip():
+            texto_fala = valor
+            break
+    if not texto_fala:
+        return False, ouvidas
+    tokens = integridade_fala.normalizar_palavras(texto_fala)
+    ultima = tokens[-1] if tokens else ""
+    return bool(ultima and ouvidas and ouvidas[-1] == ultima), ouvidas
+
+
 def gravar_alinhamento(pasta: str | os.PathLike[str], cenas_info: list[dict], *,
                        pasta_audios: str | os.PathLike[str] | None = None) -> str:
     """Grava `alinhamento.json` vinculando origem, fracao, audios e legendas."""
@@ -443,17 +512,30 @@ def gravar_alinhamento(pasta: str | os.PathLike[str], cenas_info: list[dict], *,
         else:
             nome_audio = None
         fracao = info.get("fracao_casamento")
-        cenas_saida.append({
+        origem = str(info.get("origem_tempos") or "unknown")
+        registro: dict = {
             "cena": int(info.get("cena", idx)),
             "arquivo_audio": nome_audio,
             "sha256_audio": sha_audio,
-            "origem_tempos": str(info.get("origem_tempos") or "unknown"),
+            "origem_tempos": origem,
             "fracao_casamento": (
                 round(float(fracao), 4)
                 if isinstance(fracao, (int, float)) and not isinstance(fracao, bool) and math.isfinite(fracao)
                 else None
             ),
-        })
+        }
+        # E7: quando a cena vem de Whisper com evidencia disponivel (campos
+        # explicitos em `info` ou o lote de `alinhar_varias` para este sha),
+        # grava se a ultima palavra casou e as palavras ouvidas normalizadas.
+        # Sem evidencia nao inventa os campos (retrocompativel com recibos antigos).
+        if origem == ORIGEM_WHISPER:
+            enriquecer = _enriquecimento_whisper(info, sha_audio)
+            if enriquecer is not None:
+                casada_whisper, palavras_whisper = enriquecer
+                registro["ultima_palavra_casada"] = casada_whisper
+                registro["palavras_whisper_normalizadas"] = palavras_whisper
+                registro["palavras_whisper"] = palavras_whisper
+        cenas_saida.append(registro)
 
     legendas_hashes: dict[str, str | None] = {}
     for nome_leg in ("legendas.srt", "legendas.ass"):

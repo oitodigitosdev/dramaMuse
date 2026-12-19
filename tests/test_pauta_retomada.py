@@ -32,7 +32,7 @@ from dramamuse import (
 def _roteiro_inventado(titulo: str = "The Knock", fala: str = "A dark iron door shook at midnight.") -> dict:
     cenas = [
         {
-            "fala": f"{fala} Scene {i}.",
+            "fala": f"{fala} Scene {i} under moonlight.",
             "estilo_voz": "whisper",
             "imagens": [
                 {"descricao": f"woodcut dark iron door scene {i} shot 1"},
@@ -41,10 +41,52 @@ def _roteiro_inventado(titulo: str = "The Knock", fala: str = "A dark iron door 
         }
         for i in range(1, 9)
     ]
+    primeira = fala.rstrip(".")
     return {
         "id": "avulso-teste",
         "avulso": True,
         "titulo": titulo,
+        # E1: geracao nova inventada EN com plano causal valido das falas.
+        "plano_causal": {
+            "fato_central": "a dark iron door that shakes by itself",
+            "ameaca": "the shaking iron door",
+            "regra": "never open the door that shakes",
+            "virada": "the door shakes harder when approached",
+            "preco": "the watcher loses the way back",
+            "ganchos": [
+                {"tipo": "consequencia", "texto": primeira,
+                 "prova_visivel": "the shaking dark iron door",
+                 "notas": {"especificidade": 5, "prova_visivel": 5,
+                           "viabilidade": 5, "vinculo_fecho": 5}},
+                {"tipo": "contradicao", "texto": "The sealed door shook by itself",
+                 "prova_visivel": "the sealed door moving",
+                 "notas": {"especificidade": 3, "prova_visivel": 3,
+                           "viabilidade": 3, "vinculo_fecho": 3}},
+                {"tipo": "escolha_urgente", "texto": "Open the door or run from it",
+                 "prova_visivel": "a hand on the shaking door",
+                 "notas": {"especificidade": 3, "prova_visivel": 3,
+                           "viabilidade": 4, "vinculo_fecho": 3}},
+            ],
+            "escolha": {"tipo": "consequencia", "texto": primeira,
+                        "justificativa": "the visible shaking opens the story"},
+            "continuacao": {"prova_frase": "Scene 1 under moonlight",
+                            "preco_frase": "Scene 2 under moonlight"},
+            "cenas": [{
+                "agente": "the watcher",
+                "objetivo": f"understand the shaking door beat {i}",
+                "informacao_conhecida": f"the watcher saw the shake {i}",
+                "informacao_oculta": f"what moves the door beat {i} stays hidden",
+                "acao": f"the watcher circles the dark iron door attempt {i}",
+                "mudanca": f"the iron door changes state {i}",
+                "consequencia": f"the shaking answers the watcher {i}",
+                "ancora_fala": " ".join(c["fala"].split()[:3]),
+            } for i, c in enumerate(cenas, 1)],
+            "promessas": [{
+                "texto": "why does the door shake?",
+                "ancora_fala": primeira, "cena_pagamento": 8,
+                "ancora_pagamento": " ".join(cenas[-1]["fala"].split()[:3]),
+            }],
+        },
         "humor_bgm": "noturno_neutro",
         "gancho_tela": {"texto": "NEVER OPEN THE DOOR", "imagem_frame0": "dark iron door"},
         "cenas": cenas,

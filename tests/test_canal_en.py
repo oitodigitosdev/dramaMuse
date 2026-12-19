@@ -285,6 +285,57 @@ def _roteiro_en_json(palavras_por_cena=40, titulo="The Night Bus",
         "metadados": {"titulo_post": titulo, "descricao": "desc",
                       "hashtags": ["#horror"], "comentario_fixado": "Would you drive it?",
                       "formato_titulo": "question", "folklore_note": "note"}}
+    # E1: fixture da geracao nova EN com plano causal valido derivado das
+    # falas (mesmas ancoras literais), para o portao local aprovar.
+    falas = [c["fala"] for c in cenas]
+    primeira_frase = falas[0].split(".")[0].strip()
+    tokens0 = falas[0].split()
+    dados["plano_causal"] = {
+        "fato_central": "the night bus route that comes back",
+        "ameaca": "boiuna rising over the river road",
+        "regra": "never stop where the fog counts the bus",
+        "virada": "the route sheet shows the same mark again",
+        "preco": "the driver keeps driving the same road",
+        "ganchos": [
+            {"tipo": "consequencia", "texto": primeira_frase,
+             "prova_visivel": "boiuna in the frame zero image",
+             "notas": {"especificidade": 5, "prova_visivel": 5,
+                       "viabilidade": 5, "vinculo_fecho": 5}},
+            {"tipo": "contradicao", "texto": "The empty road kept counting the bus",
+             "prova_visivel": "the bus absent from the empty road",
+             "notas": {"especificidade": 3, "prova_visivel": 3,
+                       "viabilidade": 3, "vinculo_fecho": 3}},
+            {"tipo": "escolha_urgente", "texto": "Stop the bus or drive through fog",
+             "prova_visivel": "the headlights inside the fog",
+             "notas": {"especificidade": 3, "prova_visivel": 3,
+                       "viabilidade": 4, "vinculo_fecho": 3}},
+        ],
+        "escolha": {"tipo": "consequencia", "texto": primeira_frase,
+                    "justificativa": "strongest visible proof at the open"},
+        "continuacao": {
+            "prova_frase": " ".join(tokens0[len(primeira_frase.split()):][:4]),
+            "preco_frase": " ".join(falas[1].split()[:4]),
+        },
+        "cenas": [{
+            "agente": "the driver",
+            "objetivo": f"finish night route beat {i + 1}",
+            "informacao_conhecida": f"the driver knows mark {i} on the sheet",
+            "informacao_oculta": f"who writes mark {i + 1} stays hidden",
+            "acao": f"the driver advances beat {i} beside the river gate",
+            "mudanca": f"the route sheet gains mark {i + 1}",
+            "consequencia": f"the fog thickens after mark {i + 1}",
+            "ancora_fala": " ".join(fala.split()[:3]),
+        } for i, fala in enumerate(falas)],
+        "promessas": [
+            {"texto": "why did it come back tonight?",
+             "ancora_fala": primeira_frase, "cena_pagamento": 7,
+             "ancora_pagamento": " ".join(falas[6].split()[:3])},
+            {"texto": "what does the second mark mean?",
+             "ancora_fala": " ".join(falas[1].split()[:3]),
+             "cena_pagamento": 4,
+             "ancora_pagamento": " ".join(falas[3].split()[:3])},
+        ],
+    }
     if gancho_tela is not None:
         dados["gancho_tela"] = gancho_tela
     return json.dumps(dados)
