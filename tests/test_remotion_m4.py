@@ -58,6 +58,9 @@ def _batida(
 
 
 def _plano_valido(total_frames: int = 360) -> dict:
+    dono = {
+        0: "narrador", 1: "narrador", 2: "ameaca_ent", 3: "ameaca_ent", 4: "ameaca_ent",
+    }
     recortes = [
         {
             "id": f"sujeito_{i}",
@@ -66,9 +69,20 @@ def _plano_valido(total_frames: int = 360) -> dict:
             "ameaca": i >= 2,
             "pose": {2: "espreitando", 3: "revelacao", 4: "close_rosto"}.get(i),
             "aspect": "1:1",
+            "entidade": dono[i],
+            "fase": "base",
+            "objetos": [],
         }
         for i in range(5)
     ]
+    atos = _atos_validos(total_frames)
+    batidas = [b for ato in atos for b in ato["batidas"]]
+
+    def _iv(i):
+        b = batidas[i]
+        return {"inicio_frame": b["inicio_frame"], "fim_frame": b["fim_frame"]}
+
+    contato = batidas[1]["inicio_frame"] + 1  # sfx padrao da fixture: boom@inicio+1
     return {
         "ameaca_descricao": (
             "tall gaunt night witch with wild black hair and a tattered crimson sari"
@@ -78,7 +92,64 @@ def _plano_valido(total_frames: int = 360) -> dict:
             {"id": "rua", "prompt_ambiente": "quiet street at dusk"},
             {"id": "quarto", "prompt_ambiente": "dark bedroom"},
         ],
-        "atos": _atos_validos(total_frames),
+        "atos": atos,
+        "direcao": {
+            "entidades": [
+                {
+                    "id": "narrador", "papel": "narrador",
+                    "ficha": "young adult man, short black hair, calm gaze, scar on chin",
+                    "roupa": "dark shirt and trousers",
+                    "acessorios_fixos": ["lanterna"],
+                    "acessorios_proibidos": ["chapeu"],
+                    "fases": [{
+                        "nome": "base", "inicio_frame": 0, "fim_frame": total_frames,
+                        "recortes": ["sujeito_0", "sujeito_1"],
+                        "objetos_permitidos": [],
+                        "objetos_proibidos": ["chapeu"],
+                    }],
+                },
+                {
+                    "id": "ameaca_ent", "papel": "ameaca",
+                    "ficha": "tall gaunt night witch with wild black hair and hollow eyes",
+                    "roupa": "tattered crimson sari",
+                    "acessorios_fixos": [],
+                    "acessorios_proibidos": ["chapeu"],
+                    "fases": [{
+                        "nome": "base", "inicio_frame": 0, "fim_frame": total_frames,
+                        "recortes": ["sujeito_2", "sujeito_3", "sujeito_4"],
+                        "objetos_permitidos": [],
+                        "objetos_proibidos": [],
+                    }],
+                },
+            ],
+            "cenarios": [
+                {"id": "rua", "descricao": "rua ao entardecer",
+                 "elementos_fixos": ["rua", "casas"],
+                 "elementos_proibidos": ["cama"]},
+                {"id": "quarto", "descricao": "quarto escuro",
+                 "elementos_fixos": ["quarto", "cama"],
+                 "elementos_proibidos": ["rua"]},
+            ],
+            "ancoras": [{
+                "id": "a1", "entidade": "ameaca_ent", "recorte": "sujeito_4",
+                "trecho": "hello", **_iv(0),
+            }],
+            "gancho": {
+                "id_pista": "pista1", "entidade": "ameaca_ent",
+                "descricao": "sinal visivel na primeira batida",
+                "recorte": "sujeito_4", "visibilidade": "detalhe",
+                **_iv(0),
+                "retorno": {**_iv(len(batidas) - 1),
+                            "descricao": "a pista volta no fecho"},
+            },
+            "acoes_decisivas": [{
+                "id": "acao1", "verbo": "agir", "entidade": "narrador",
+                "pose_status": "adequada",
+                "preparo": _iv(0), "contato": {"frame": contato},
+                "resultado": _iv(2),
+                "sfx": {"arquivo": "boom", "frame": contato},
+            }],
+        },
     }
 
 
