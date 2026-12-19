@@ -434,6 +434,15 @@ def test_confrontar_texto_e_legenda_contrato():
         "You must do not open it.", [(0.0, 1.0, "You must do open it.")])
     assert neg["ok"] is False and neg["negacoes_faltantes"] == ["not"]
 
+    poss = integ.confrontar_texto_e_legenda(
+        {"cenas": [{"fala": "Mateo\u2019s voice rises from the cistern."}]},
+        [(0.0, 2.0, "Mateo\u2019s voice rises from the cistern.")])
+    assert poss["ok"] is True and poss["nomes_faltantes"] == []
+    poss_faltando = integ.confrontar_texto_e_legenda(
+        {"cenas": [{"fala": "Mateo\u2019s voice rises from the cistern."}]},
+        [(0.0, 2.0, "A voice rises from the cistern.")])
+    assert poss_faltando["ok"] is False and "mateo" in poss_faltando["nomes_faltantes"]
+
 
 def test_evidencia_acustica_cauda_contrato(tmp_path):
     tom = _wav(tmp_path / "tom.wav", [("tom", 1.0)])
