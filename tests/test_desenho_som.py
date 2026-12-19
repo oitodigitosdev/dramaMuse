@@ -5,6 +5,7 @@ analise mono/clareza e para o corte/compressao de pausas do `tts`.
 """
 import math
 import struct
+import subprocess
 import wave
 
 import pytest
@@ -112,6 +113,22 @@ def test_validar_pronuncias_frase_isolado_e_contexto():
     assert sem_termo["encontrados"] == []
 
 
+def test_validar_pronuncias_rejeita_pronuncia_vazia_ou_so_espacos():
+    for grafia in ("", "   "):
+        resultado = desenho_som.validar_pronuncias_frase(
+            "O saci chegou.", "en", {"saci": grafia})
+        assert resultado["ok"] is False
+        assert "pronuncia vazia/invalida para 'saci'" in resultado["erros"]
+        assert resultado["detalhes"]["saci"]["ok"] is False
+        assert resultado["detalhes"]["saci"]["erro"] == \
+            "pronuncia vazia/invalida para 'saci'"
+        # Nunca o termo apagado ("O  chegou."): a entrada e rejeitada e
+        # vale a grafia padrao do glossario.
+        assert resultado["texto_aplicado"] == "O sah-see chegou."
+        assert desenho_som.aplicar_pronuncias(
+            "O saci chegou.", "en", {"saci": grafia}) == "O sah-see chegou."
+
+
 # --- Ritmo / WPM -----------------------------------------------------------
 
 def test_wpm_caso_t1c_corrido_e_ritmo_ok():
@@ -189,6 +206,20 @@ def test_downmix_mono_wav_media_dos_canais(tmp_path):
     assert len(amostras) == SR
     # Pan esquerdo puro vira metade da amplitude no mono (media dos canais).
     assert max(abs(v) for v in amostras) == pytest.approx(0.4, abs=0.02)
+
+
+def test_downmix_mono_wav_mono_pcm16_direto(tmp_path):
+    valores = [0, 16384, -16384, 32767, -32768, 8192]
+    caminho = tmp_path / "mono.wav"
+    with wave.open(str(caminho), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(SR)
+        wav.writeframes(b"".join(struct.pack("<h", v) for v in valores))
+    amostras, taxa = desenho_som.downmix_mono_wav(caminho)
+    assert taxa == SR
+    # Mono direto: sem media de canais, escala PCM16 crua.
+    assert amostras == pytest.approx([v / 32768.0 for v in valores])
 
 
 def test_contraste_mono_pan_sozinho_falha_e_ganho_real_passa(tmp_path):
@@ -272,3 +303,36 @@ def test_filtro_audio_cortes_trilha_so_quando_pedido():
     # Drop existente continua presente junto do corte.
     com_ambos = render.filtro_audio(30.0, drop_s=20.0, cortes_trilha_s=[12.5])
     assert "19.800" in com_ambos and "12.500" in com_ambos
+
+
+def test_filtro_audio_corte_trilha_real_cai_em_db_no_ffmpeg(tmp_path):
+    """Grafo completo no ffmpeg real: trilha de 440 Hz cai apos o corte."""
+    dur_total = 5.0
+    n = SR * int(dur_total)
+    voz = _escrever_wav(tmp_path / "voz.wav", [(0.0, 0.0)] * n)
+    trilha_440 = [0.8 * math.sin(2 * math.pi * 440.0 * i / SR) for i in range(n)]
+    trilha = _escrever_wav(tmp_path / "trilha.wav",
+                           _estereo(trilha_440, trilha_440))
+    saida = tmp_path / "mix.wav"
+    grafo = render.filtro_audio(dur_total, idx_voz=0, idx_trilha=1,
+                                cortes_trilha_s=[2.0])
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-i", voz, "-i", trilha,
+         "-filter_complex", grafo, "-map", "[a]", "-c:a", "pcm_s16le",
+         str(saida)],
+        check=True)
+
+    amostras, taxa = desenho_som.downmix_mono_wav(saida)
+
+    def nivel_db(ini_s, fim_s):
+        trecho = amostras[int(round(ini_s * taxa)):int(round(fim_s * taxa))]
+        rms = math.sqrt(sum(v * v for v in trecho) / len(trecho))
+        return 20.0 * math.log10(rms)
+
+    antes = nivel_db(1.0, 2.0)
+    depois = nivel_db(2.0, 2.35)
+    assert depois < antes - 10.0
+    contraste = desenho_som.avaliar_contraste_mono(
+        saida, (1.0, 2.0), (2.0, 2.35))
+    assert contraste["ok"] is True
+    assert contraste["diferenca_assinada_db"] > 10.0

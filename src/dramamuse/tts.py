@@ -185,6 +185,7 @@ class Cena:
     id: int
     fala: str
     estilo_voz: str | None = None
+    ultima_cena: bool = False
 
 
 def _campo(c, nome: str, padrao=None):
@@ -615,14 +616,16 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
                    ritmo: int = RITMO_PCT,
                    boundary: Literal["WordBoundary", "SentenceBoundary"] | None = None,
                    *, max_tentativas: int = 3,
-                   contabilidade: dict | None = None
+                   contabilidade: dict | None = None,
+                   ultima_cena: bool = False
                    ) -> tuple[list[dict], float]:
     """Uma fala -> arquivo. Retorna (sentencas locais em segundos, duracao).
 
     O audio sintetizado passa por `cortar_silencio_bordas` e as marcas recuam o
     corte inicial: vale para TODAS as cenas, nao so a primeira. Depois
     `comprimir_pausas` encurta as pausas internas e as marcas sao remapeadas
-    para a linha nova; `contabilidade` recebe o total cortado.
+    para a linha nova; `contabilidade` recebe o total cortado. Na ultima
+    cena, `ultima_cena` preserva 0,25 s de cauda apos a ultima palavra.
     """
     if not dry_run:
         erro: object = "sem audio"
@@ -635,7 +638,9 @@ def _sintetizar_um(texto: str, destino: str, voz: str, dry_run: bool,
                 if tem_audio:
                     dur = validar_audio(temporario, "mp3")
                     sentencas = _montar_sentencas(palavras, frases_raw, texto, dur)
-                    corte_ini, corte_fim = cortar_silencio_bordas(temporario)
+                    corte_ini, corte_fim = cortar_silencio_bordas(
+                        temporario,
+                        preservar_cauda_final_s=0.25 if ultima_cena else 0.0)
                     if corte_ini or corte_fim:
                         dur = duracao_s(temporario)
                         sentencas = _deslocar_sentencas(sentencas, corte_ini, dur)
@@ -784,7 +789,8 @@ def _sintetizar_edge(falas: list[str], pasta: str, voz: str, dry_run: bool,
             estilo = estilos[i - 1] if estilos and i - 1 < len(estilos) else None
             ritmo_cena = _ritmo_de_estilo(estilo, ritmo) if estilo else ritmo
             return _sintetizar_um(fala, dest, voz, dry_run, ritmo_cena, boundary,
-                                  contabilidade=conta)
+                                  contabilidade=conta,
+                                  ultima_cena=i == len(falas))
 
         partes, marcas, sentencas, durs = _coletar(
             falas, temporaria,
@@ -867,17 +873,24 @@ def _resolver_marcas_cena(fala: str, caminho_audio: str, dur_s: float,
 
 def _gemini_preparar_audio(c: Cena, destino_mp3: str, voz: str | None = None,
                            primeira: bool = True, *,
-                           contabilidade: dict | None = None) -> str:
-    """Sintetiza uma cena no Gemini e aplica todos os cortes no audio final."""
+                           contabilidade: dict | None = None,
+                           ultima_cena: bool = False) -> str:
+    """Sintetiza uma cena no Gemini e aplica todos os cortes no audio final.
+
+    `ultima_cena` (explicito ou no campo da cena) preserva 0,25 s de cauda
+    apos a ultima palavra, so na cena final do episodio."""
     fala = str(_campo(c, "fala", "") or "")
     estilo = _campo(c, "estilo_voz") or _campo(c, "estilo")
     if voz:
         tts_gemini.sintetizar(fala, destino_mp3, estilo, voz=voz)
     else:
         tts_gemini.sintetizar(fala, destino_mp3, estilo)
+    ultima = bool(ultima_cena or _campo(c, "ultima_cena", False)
+                  or _campo(c, "ultima", False))
     cortar_silencio_bordas(
         destino_mp3, inicio=primeira,
-        respiro_max_s=None if primeira else PAUSA_ENTRE_CENAS_MAX_S)
+        respiro_max_s=None if primeira else PAUSA_ENTRE_CENAS_MAX_S,
+        preservar_cauda_final_s=0.25 if ultima else 0.0)
     removidos = comprimir_pausas(destino_mp3)
     if primeira:
         cortar_silencio_inicial(destino_mp3)  # 1a fala no frame 0 (<= 0,3 s)
@@ -986,7 +999,8 @@ def _sintetizar_gemini(falas: list[str], pasta: str, estilos: list[str] | None,
                       flush=True)
                 preparadas.append((i, fala, dest, dur_reaproveitada))
                 continue
-        cena = Cena(id=i, fala=fala, estilo_voz=estilo)
+        cena = Cena(id=i, fala=fala, estilo_voz=estilo,
+                    ultima_cena=i == len(falas))
         cena_conta: dict = {"pausas_cortadas_s": 0.0}
         try:
             _gemini_preparar_audio(cena, dest, voz=voz_cena, primeira=i == 1,
@@ -1171,5 +1185,5 @@ def sintetizar_cenas(falas: list[str], pasta: str, voz: str | None = None,
 def sintetizar(texto: str, destino: str, voz: str = VOZ_PADRAO,
                dry_run: bool = False) -> tuple[list[dict], float]:
     """Compat: texto unico. Retorna (word_boundaries, duracao_segundos)."""
-    sents, dur = _sintetizar_um(texto, destino, voz, dry_run)
+    sents, dur = _sintetizar_um(texto, destino, voz, dry_run, ultima_cena=True)
     return [p for s in sents for p in s["palavras"]], dur

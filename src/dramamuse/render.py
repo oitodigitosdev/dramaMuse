@@ -223,6 +223,46 @@ def eventos_sonoplastia_m4(destino, duracao_total: float | None = None) -> list:
         return []
 
 
+# Eventos disruptivos: a nota/trilha cala nestes instantes (o foley fica).
+TIPOS_CORTE_TRILHA_M4 = frozenset({"chicote", "corte"})
+
+
+def cortes_trilha_m4(destino, duracao_total: float | None = None) -> list[float]:
+    """Instantes de corte da trilha vindos dos eventos disruptivos do M4.
+
+    Le os eventos de `eventos_sonoplastia_m4` (respeitando
+    `DRAMAMUSE_SONOPLASTIA=0` e a ausencia de ASS) e devolve, ordenados e
+    sem repetir, os `tempo_s` dos eventos de tipo `"chicote"` ou `"corte"`
+    dentro de `(0, duracao_total)`. Aceita evento-objeto ou dict. Sem
+    evento disruptivo devolve `[]`: o chamador passa vazio/None ao
+    `filtro_audio` e o grafo sai exatamente como antes.
+    """
+    total: float | None = None
+    if duracao_total is not None:
+        try:
+            total = float(duracao_total)
+        except (TypeError, ValueError):
+            return []
+        if not math.isfinite(total) or total <= 0:
+            return []
+    cortes: list[float] = []
+    for evento in eventos_sonoplastia_m4(destino, duracao_total):
+        if isinstance(evento, dict):
+            tipo = str(evento.get("tipo") or "")
+            tempo = evento.get("tempo_s")
+        else:
+            tipo = str(getattr(evento, "tipo", "") or "")
+            tempo = getattr(evento, "tempo_s", None)
+        if tipo not in TIPOS_CORTE_TRILHA_M4:
+            continue
+        if isinstance(tempo, bool) or not isinstance(tempo, (int, float)):
+            continue
+        t = float(tempo)
+        if math.isfinite(t) and t > 0 and (total is None or t < total):
+            cortes.append(round(t, 3))
+    return sorted(set(cortes))
+
+
 def preparar_sonoplastia_m4(destino, duracao_total: float) -> str | None:
     """Premix WAV único do foley do episódio; None quando não há o que mixar.
 

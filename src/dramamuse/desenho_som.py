@@ -62,15 +62,47 @@ def _idioma_chave(idioma: str) -> str:
     return "en"
 
 
+def _pronuncia_valida(valor: object) -> bool:
+    """Grafia utilizavel: string nao-vazia (apos strip) com algum alfanumerico."""
+    return (isinstance(valor, str) and bool(valor.strip())
+            and any(c.isalnum() for c in valor))
+
+
+def _termo_valido(termo: object) -> bool:
+    """Chave utilizavel: string cuja forma normalizada tem algum alfanumerico."""
+    if not isinstance(termo, str):
+        return False
+    chave = _normalizar_termo(termo)
+    return bool(chave) and any(c.isalnum() for c in chave)
+
+
+def _entradas_invalidas(
+        mapa_extra: Mapping[str, str] | None) -> list[str]:
+    """Erros explicitos das entradas do chamador, sem tocar no glossario padrao."""
+    erros: list[str] = []
+    for termo, valor in (mapa_extra or {}).items():
+        if not _termo_valido(termo):
+            erros.append(f"termo de pronuncia invalido: {termo!r}")
+            continue
+        if not _pronuncia_valida(valor):
+            erros.append(
+                f"pronuncia vazia/invalida para '{_normalizar_termo(termo)}'")
+    return erros
+
+
 def _mapa_efetivo(idioma: str,
                   mapa_extra: Mapping[str, str] | None) -> dict[str, str]:
     base = PRONUNCIAS_PADRAO.get(_idioma_chave(idioma), {})
     mapa: dict[str, str] = {}
     for termo, valor in base.items():
-        mapa[_normalizar_termo(termo)] = valor
+        if _termo_valido(termo) and _pronuncia_valida(valor):
+            mapa[_normalizar_termo(termo)] = valor
     if mapa_extra:
         for termo, valor in mapa_extra.items():
-            mapa[_normalizar_termo(termo)] = str(valor)
+            # Entrada invalida e rejeitada (nunca apaga o termo da frase):
+            # vale o glossario padrao, ou o termo original se nao houver nele.
+            if _termo_valido(termo) and _pronuncia_valida(valor):
+                mapa[_normalizar_termo(termo)] = str(valor)
     return mapa
 
 
@@ -91,7 +123,9 @@ def aplicar_pronuncias(texto: str, idioma: str = "en",
     Casa por palavra normalizada (sem acento/caixa), preservando caixa
     (minuscula/Titulo/MAIUSCULA), pontuacao e o resto da estrutura do texto.
     `mapa_extra` (termo -> grafia) sobrescreve o glossario do idioma sem
-    nenhum hardcode de enredo neste modulo.
+    nenhum hardcode de enredo neste modulo. Entrada invalida do extra
+    (vazia, so espacos, nao-string ou sem alfanumerico) e rejeitada: vale
+    a grafia padrao, e o termo nunca e apagado da frase.
     """
     mapa = _mapa_efetivo(idioma, mapa_extra)
     if not mapa or not texto:
@@ -112,42 +146,78 @@ def validar_pronuncias_frase(
         mapa_extra: Mapping[str, str] | None = None) -> dict[str, object]:
     """Confere os termos presentes na frase, isolados e no contexto.
 
-    Para cada termo do glossario (padrao + extra) presente no texto, mede a
-    grafia isolada (`aplicar_pronuncias(termo)`) e a grafia aplicada na
-    frase; o termo vale quando uma contem a outra (caixa a parte). Sem termo
-    conhecido, `ok` fica True por vacuidade e `encontrados` vazio.
+    Para cada termo do glossario (padrao + extra) presente no texto, confere
+    por regra independente do `aplicar`: a entrada do chamador tem grafia
+    valida nao-vazia, a frase aplicada nao ganha espaco duplo no lugar do
+    termo e a grafia esperada aparece na frase normalizada uma vez por
+    ocorrencia. Entrada invalida ou termo mal aplicado sai em `erros` (e no
+    `erro` do detalhe) com `ok` False. Sem termo conhecido e sem entrada
+    invalida, `ok` fica True por vacuidade e `encontrados` vazio.
     """
     mapa = _mapa_efetivo(idioma, mapa_extra)
     aplicados = aplicar_pronuncias(texto, idioma, mapa_extra)
+    # Regra independente do `aplicar`: entrada invalida do chamador reprova
+    # sozinha, mesmo quando o termo nem aparece na frase.
+    erros: list[str] = _entradas_invalidas(mapa_extra)
+    invalidos = {
+        _normalizar_termo(termo)
+        for termo, valor in (mapa_extra or {}).items()
+        if _termo_valido(termo) and not _pronuncia_valida(valor)
+    }
+    # Espaco duplo novo na frase aplicada denuncia termo apagado no lugar
+    # (pronuncia vazia viraria "O  chegou."); o que ja vinha assim nao conta.
+    espaco_duplo = ("  " in aplicados and "  " not in (texto or "")
+                    and bool(_TOKEN_RE.search(texto or "")))
+    if espaco_duplo:
+        erros.append("frase aplicada tem espaco duplo no lugar de um termo")
+    aplicados_norm = _normalizar_termo(aplicados)
+    tokens_aplicados = {_normalizar_termo(tok)
+                        for tok in _TOKEN_RE.findall(aplicados)}
     presentes: list[str] = []
+    ocorrencias: dict[str, int] = {}
     vistos: set[str] = set()
     for m in _TOKEN_RE.finditer(texto or ""):
         chave = _normalizar_termo(m.group(0))
-        if chave in mapa and chave not in vistos:
-            vistos.add(chave)
-            presentes.append(chave)
+        if chave in mapa:
+            ocorrencias[chave] = ocorrencias.get(chave, 0) + 1
+            if chave not in vistos:
+                vistos.add(chave)
+                presentes.append(chave)
     detalhes: dict[str, dict[str, object]] = {}
-    ok = True
+    ok = not erros
     for chave in presentes:
-        isolado = _preservar_caixa(chave, mapa[chave])
-        # A grafia na frase tem a caixa da ocorrencia original; compara
-        # normalizado para caixa final/titulo nao reprovar o mesmo termo.
-        na_frase_ok = _normalizar_termo(isolado) in {
-            _normalizar_termo(tok) for tok in _TOKEN_RE.findall(aplicados)
-        } or _normalizar_termo(isolado) in _normalizar_termo(aplicados)
-        # Publicado isolado minusculo tambem deve aparecer na frase aplicada
-        # quando a ocorrencia era minuscula; titulo/maiuscula ja normalizou.
-        termo_ok = bool(na_frase_ok)
+        grafia = mapa[chave]
+        grafia_ok = _pronuncia_valida(grafia)
+        isolado = _preservar_caixa(chave, grafia) if grafia_ok else ""
+        esperado_norm = _normalizar_termo(grafia)
+        # A grafia esperada aparece efetivamente na frase normalizada, uma
+        # vez por ocorrencia do termo no texto original.
+        na_frase_ok = bool(
+            grafia_ok and esperado_norm
+            and (esperado_norm in tokens_aplicados
+                 or esperado_norm in aplicados_norm)
+            and aplicados_norm.count(esperado_norm) >= ocorrencias[chave])
+        erro_termo: str | None = None
+        if chave in invalidos or not grafia_ok:
+            erro_termo = f"pronuncia vazia/invalida para '{chave}'"
+        elif not na_frase_ok:
+            erro_termo = f"pronuncia nao aplicada na frase para '{chave}'"
+        if erro_termo is not None and erro_termo not in erros:
+            erros.append(erro_termo)
+        termo_ok = bool(grafia_ok and na_frase_ok and erro_termo is None)
         detalhes[chave] = {
             "termo": chave,
             "isolado": isolado,
-            "grafia": mapa[chave],
+            "grafia": grafia,
+            "grafia_valida": grafia_ok,
             "na_frase_ok": termo_ok,
             "ok": termo_ok,
+            "erro": erro_termo,
         }
         ok = ok and termo_ok
     return {
         "ok": ok,
+        "erros": list(erros),
         "encontrados": list(presentes),
         "termos": list(presentes),
         "texto_aplicado": aplicados,
