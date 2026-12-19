@@ -551,7 +551,7 @@ def _prompt_avulso(tema: str, ct, template_video: str | None = None,
         + "), enquadramento. Each image depicts its spoken beat; maintain character appearances "
         f"within this story. All descriptions start with {ESTILO}. "
         "Palette exclusively black, off-white and deep red; no photographic or amber palette. "
-        "Other JSON fields: plano_causal, titulo, estrutura, criatura, local, gancho, tipo_twist, desfecho, "
+        "Other JSON fields: titulo, estrutura, criatura, local, gancho, tipo_twist, desfecho, "
         "cena_virada (1-based number of the scene where the twist lands, between 2 and the "
         "scene count), "
         + ("" if formato else
@@ -563,7 +563,10 @@ def _prompt_avulso(tema: str, ct, template_video: str | None = None,
         "no season numbering), "
         "descricao (story caption and optional question), hashtags (3-5), comentario_fixado, "
         "formato_titulo and folklore_note. No image-prompt words in viewer captions. "
-        "Do not return serial continuity fields. Retention, narrative, natural prose, anti-AI "
+        "Do not return serial continuity fields. Put `cenas` BEFORE `plano_causal` in the JSON output "
+        "so every `ancora_fala`, `prova_frase`, `preco_frase` and `ancora_pagamento` is copied "
+        "character-for-character (3-5 contiguous words) from the final `cenas[].fala` you just wrote. "
+        "Retention, narrative, natural prose, anti-AI "
         "cliches, emotional involvement and viral potential are editorial judgments, not "
         "claims about measured audience behavior."
     )
@@ -725,7 +728,10 @@ def feedback_qualidade(nota: float, motivo: str, ct=None) -> str:
                 "supplied by prior knowledge of the legend), with no gap "
                 "or contradiction in causality, time, objects or "
                 "narrator, and nothing so generic it could belong to any "
-                "legend. Keep the format's own opening and close."
+                "legend. Keep the format's own opening and close. Emit `cenas` "
+                "before `plano_causal` in the JSON and copy every `ancora_fala`, "
+                "`prova_frase`, `preco_frase` and `ancora_pagamento` verbatim "
+                "(3-5 contiguous words) from your rewritten `cenas[].fala`."
             )
         return (f"The quality judge scored this script {nota:.1f}/10 (minimum 8). "
                 f"Reason: {motivo}.{orientacao} Rewrite the story fixing that, keep "
