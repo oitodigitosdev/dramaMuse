@@ -263,7 +263,8 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
                            fim_max_s: float = 1.5,
                            margem_s: float = 0.06, *,
                            inicio: bool = True,
-                           respiro_max_s: float | None = None
+                           respiro_max_s: float | None = None,
+                           preservar_cauda_final_s: float = 0.0
                            ) -> tuple[float, float]:
     """Tira o silencio das duas bordas, mantendo `margem_s` para nao cortar
     consoante. Devolve `(corte_ini_s, corte_fim_s)`; `(0, 0)` quando nao ha o
@@ -272,6 +273,9 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
     `inicio=False` corta so a borda final: a pausa antes da cena continua no
     audio (OIT-69), enquanto o silencio morto do fim sai do mesmo jeito. Com
     `respiro_max_s`, a pausa inicial preservada fica limitada a esse respiro.
+    Com `preservar_cauda_final_s` > 0, o fim mantem pelo menos
+    `max(margem_s, preservar_cauda_final_s)`, protegendo a ultima palavra e
+    o respiro final; omitido, o comportamento e o de sempre.
 
     O corte e refeito no proprio arquivo (mp3 com libmp3lame; wav com pcm).
     """
@@ -292,7 +296,9 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
                 corte_ini = fim - max(0.0, respiro_max_s)
         ini, fim = silencios[-1]
         if dur - fim <= 0.08:
-            corte_fim = min(max(0.0, dur - ini - margem_s), max(0.0, fim_max_s))
+            margem_final = max(float(margem_s), float(preservar_cauda_final_s))
+            corte_fim = min(max(0.0, dur - ini - margem_final),
+                            max(0.0, fim_max_s))
     if dur - corte_ini - corte_fim < 0.25:
         return (0.0, 0.0)
     base, ext = os.path.splitext(caminho_mp3)
@@ -324,15 +330,17 @@ def cortar_silencio_bordas(caminho_mp3: str, inicio_max_s: float = 1.5,
     return (round(corte_ini, 3), round(corte_fim, 3))
 
 
-def comprimir_pausas(caminho: str, max_pausa_s: float = PAUSA_MAX_S
+def comprimir_pausas(caminho: str, max_pausa_s: float = PAUSA_MAX_S,
+                     preservar_janelas_s: list[tuple[float, float]] | None = None
                      ) -> list[tuple[float, float]]:
     """Encurta as pausas internas para `max_pausa_s`, no proprio audio.
 
     A borda inicial e a final ficam como estao (o respiro entre cenas e o corte
     de bordas cuidam delas). De cada pausa longa sobra metade de `max_pausa_s`
-    de cada lado, para nao cortar consoante. Devolve os trechos removidos na
-    linha do tempo original; falha do ffmpeg ou arquivo sem pausa longa nao
-    muda o arquivo e devolve [].
+    de cada lado, para nao cortar consoante. Pausas que interceptam qualquer
+    janela de `preservar_janelas_s` (ex.: a pausa antes da revelacao) NAO sao
+    comprimidas. Devolve os trechos removidos na linha do tempo original;
+    falha do ffmpeg ou arquivo sem pausa longa nao muda o arquivo e devolve [].
     """
     try:
         dur = duracao_s(caminho)
@@ -343,12 +351,22 @@ def comprimir_pausas(caminho: str, max_pausa_s: float = PAUSA_MAX_S
         return []
     limite = max(0.0, float(max_pausa_s))
     metade = limite / 2
+    preservadas: list[tuple[float, float]] = []
+    for janela in preservar_janelas_s or []:
+        try:
+            win_ini, win_fim = float(janela[0]), float(janela[1])
+        except (TypeError, IndexError, ValueError):
+            continue
+        if math.isfinite(win_ini) and math.isfinite(win_fim):
+            preservadas.append((min(win_ini, win_fim), max(win_ini, win_fim)))
     removidos = []
     for ini, fim in silencios:
         if ini <= 0.05 or dur - fim <= 0.08:
             continue  # borda: respiro de abertura ou silencio final
         if fim - ini <= limite:
             continue
+        if any(ini < win_fim and win_ini < fim for win_ini, win_fim in preservadas):
+            continue  # pausa critica (revelacao): nao comprimir
         removidos.append((round(ini + metade, 3), round(fim - metade, 3)))
     removidos = [(ini, fim) for ini, fim in removidos if fim - ini > 0.001]
     if not removidos:

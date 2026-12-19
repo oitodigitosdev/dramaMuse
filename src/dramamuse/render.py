@@ -23,6 +23,7 @@ from .contrato import (
     TOMADA_MAX_FRAMES,
     perfil_ativo,
 )
+from . import desenho_som
 from .subs import filtro_ass
 
 W, H, FPS = CONTRATO.largura, CONTRATO.altura, CONTRATO.fps
@@ -270,7 +271,8 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
                  idx_voz: int = 1, idx_trilha: int = 2,
                  loudnorm: str | None = None,
                  sonoplastia_wav: str | None = None,
-                 idx_sonoplastia: int | None = None) -> str:
+                 idx_sonoplastia: int | None = None,
+                 cortes_trilha_s: list[float] | None = None) -> str:
     """Trilha em loop com fades e ducking suave: a voz comprime a musica (sidechain),
     que desce durante a fala e respira nas pausas entre cenas. Mix no fim.
 
@@ -288,6 +290,10 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
     extra ao lado da voz/trilha — índice `idx_sonoplastia` (padrao: logo apos
     trilha/voz) — mixada sem normalizar, antes do `loudnorm`: o foley respeita
     a voz duckada em vez de furar o ducking. Sem o wav, o grafo é o de sempre.
+    `cortes_trilha_s` (instantes em `(0, total)`) aplica
+    `desenho_som.filtro_corte_nota` na cadeia `[trilha]`, alem do `drop_s`,
+    interrompendo trilha/nota no instante exato do corte; sem ele (ou sem
+    tempo valido), o grafo e 100% o de sempre.
     """
     aplicar_eq = voz_eq_ativa() if voz_eq is None else bool(voz_eq)
     fim = max(total - 1.5, 0)
@@ -304,13 +310,21 @@ def filtro_audio(total: float, *, drop_s: float | None = None,
         # volume no exato instante do boom, sem estender o drop um bloco adiante.
         drop = (f",asetnsamples=n=441:p=0,volume=volume='if(gte(t,{inicio:.3f})*"
                 f"lt(t,{drop_s:.3f}),{ganho:.6f},1)':eval=frame")
+    cortes_validos = [float(c) for c in (cortes_trilha_s or [])
+                      if isinstance(c, (int, float)) and not isinstance(c, bool)
+                      and math.isfinite(float(c)) and 0 < float(c) < total]
+    corte_trilha = ""
+    if cortes_validos:
+        filtro_corte = desenho_som.filtro_corte_nota(cortes_validos)
+        if filtro_corte:
+            corte_trilha = f",{filtro_corte}"
     cadeia_voz = f"{FILTRO_VOZ_EQ}," if aplicar_eq else ""
     grafo = (
         f"[{idx_trilha}:a]silenceremove=start_periods=1:start_duration=0.2:start_threshold=-35dB:"
         "stop_periods=-1:stop_duration=0.25:stop_threshold=-35dB,"
         "volume=0.5,aloop=loop=-1:size=2e9,aformat=fltp:44100:stereo,"
         f"afade=t=in:d={FADE_IN_TRILHA_S:g},afade=t=out:st={fim:.3f}:d=1.5"
-        f"{drop}[trilha];"
+        f"{drop}{corte_trilha}[trilha];"
         f"[{idx_voz}:a]{cadeia_voz}aformat=fltp:44100:stereo,asplit=2[voz][sc];"
         "[trilha][sc]sidechaincompress=threshold=0.02:ratio=6:attack=300:release=1500[duck];"
         "[voz][duck]amix=inputs=2:duration=first:normalize=0"
