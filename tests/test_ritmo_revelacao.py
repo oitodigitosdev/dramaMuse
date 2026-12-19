@@ -84,6 +84,16 @@ def test_voltar_a_apresentacao_apos_revelacao_rejeita():
     assert ritmo_revelacao.validar_nao_voltar_apresentacao(direcao, batidas) == []
 
 
+def test_batida_apresentacao_cruzando_revelacao_rejeitada():
+    direcao = {"revelacao_frame": 50}
+    batidas = [_batida(0, 100, "antes", papel_narrativo="apresentacao")]
+    problemas = ritmo_revelacao.validar_nao_voltar_apresentacao(direcao, batidas)
+    assert len(problemas) == 1 and "apos `revelacao_frame`" in problemas[0]
+
+    batidas = [_batida(0, 100, "antes", estagio="apresentacao")]
+    assert ritmo_revelacao.validar_nao_voltar_apresentacao(direcao, batidas)
+
+
 def test_conhece_ameaca_sem_regra_intervalo():
     ok = {"conhece_ameaca_sem_regra": {"inicio_frame": 90, "fim_frame": 180}}
     assert ritmo_revelacao.validar_nao_voltar_apresentacao(ok, []) == []
@@ -122,6 +132,37 @@ def test_espera_tensao_aceita_e_nova_informacao_quebra():
     assert ritmo_revelacao.detectar_estagnacao_plano(bloco, formato="dossie") == []
 
 
+def test_espera_tensao_e_nova_informacao_estritos():
+    # "banana"/123/dict sao truthy, mas NAO desativam a deteccao (>8s).
+    tensas = [_batida(i * 100, (i + 1) * 100, "mancha_crescendo",
+                      espera_tensao="banana") for i in range(3)]
+    assert ritmo_revelacao.detectar_estagnacao_plano(tensas)
+
+    for valor in (123, {"x": 1}):
+        batidas = [_batida(i * 100, (i + 1) * 100, "hero",
+                           nova_informacao=valor) for i in range(3)]
+        assert ritmo_revelacao.detectar_estagnacao_plano(batidas), valor
+
+    # Formas validas continuam valendo: True estrito e texto nao-vazio.
+    validas = [_batida(i * 100, (i + 1) * 100, "hero",
+                       nova_informacao=True) for i in range(3)]
+    assert ritmo_revelacao.detectar_estagnacao_plano(validas) == []
+
+
+@pytest.mark.parametrize("fps_invalido", [0, -1])
+def test_fps_invalido_levanta_value_error(fps_invalido):
+    with pytest.raises(ValueError, match="fps deve ser positivo"):
+        ritmo_revelacao.validar_janelas_pistas(
+            [_pista(primeiro_instante_permitido=315, instante_percebido=270)],
+            _batidas_pista(), total_frames=TOTAL, fps=fps_invalido)
+    with pytest.raises(ValueError, match="fps deve ser positivo"):
+        ritmo_revelacao.detectar_estagnacao_plano(
+            [_batida(0, 300, "hero")], fps=fps_invalido)
+    with pytest.raises(ValueError, match="fps deve ser positivo"):
+        ritmo_revelacao.medir_estagnacao_quadros(
+            [_quadro(0), _quadro(1)], fps_amostra=fps_invalido)
+
+
 def _quadro(indice, *, mancha=False):
     img = Image.new("RGB", (200, 200), (220, 220, 220))
     d = ImageDraw.Draw(img)
@@ -142,6 +183,23 @@ def test_medir_estagnacao_quadros_legenda_nao_conta():
 
 def test_medir_estagnacao_quadros_mancha_crescendo_nao_acusa():
     quadros = [_quadro(i, mancha=True) for i in range(11)]
+    assert ritmo_revelacao.medir_estagnacao_quadros(quadros, fps_amostra=1.0) == []
+
+
+def _quadro_borda_esquerda(indice):
+    img = Image.new("RGB", (200, 200), (220, 220, 220))
+    d = ImageDraw.Draw(img)
+    d.rectangle([20, 40, 180, 130], fill=(90, 80, 70))  # acao estatica
+    # Mudanca real so na borda esquerda, dentro da faixa da acao
+    # (faixa padrao y=30..144): barra 0..19 alterna preto/branco.
+    cor = (0, 0, 0) if indice % 2 == 0 else (255, 255, 255)
+    d.rectangle([0, 40, 19, 130], fill=cor)
+    d.rectangle([0, 170, 200, 200], fill=(indice * 20 % 256, 255, 10))
+    return img
+
+
+def test_medir_estagnacao_quadros_borda_esquerda_nao_estagna():
+    quadros = [_quadro_borda_esquerda(i) for i in range(11)]
     assert ritmo_revelacao.medir_estagnacao_quadros(quadros, fps_amostra=1.0) == []
 
 

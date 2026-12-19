@@ -19,6 +19,7 @@ agregar (ex.: `direcao_visual.validar_direcao_visual`).
 """
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Any, TypeGuard
 
@@ -35,7 +36,17 @@ LIMIAR_ESTAGNACAO_POR_FORMATO: dict[str, float] = {
 
 _MINI_LARGURA = 64
 _MINI_ALTURA = 36
-_CROP_CENTRAL = 0.80  # fracao central mantida: absorve zoom/shift pequenos
+
+
+def _validar_fps(fps: Any) -> float:
+    if (
+        isinstance(fps, bool)
+        or not isinstance(fps, (int, float))
+        or not math.isfinite(float(fps))
+        or float(fps) <= 0
+    ):
+        raise ValueError("fps deve ser positivo")
+    return float(fps)
 
 
 def _eh_int(valor: Any) -> TypeGuard[int]:
@@ -75,18 +86,11 @@ def _intervalo(batida: dict[str, Any]) -> tuple[int, int] | None:
 
 def _tem_info_nova(batida: dict[str, Any]) -> bool:
     valor = batida.get("nova_informacao")
-    if isinstance(valor, str):
-        return bool(valor.strip())
-    if isinstance(valor, (list, tuple, dict, set)):
-        return bool(valor)
-    return bool(valor)
+    return valor is True or (isinstance(valor, str) and bool(valor.strip()))
 
 
 def _espera_tensao(batida: dict[str, Any]) -> bool:
-    valor = batida.get("espera_tensao")
-    if isinstance(valor, str):
-        return valor.strip().lower() not in ("", "false", "nao", "não", "0")
-    return bool(valor)
+    return batida.get("espera_tensao") is True
 
 
 def validar_janelas_pistas(
@@ -94,7 +98,7 @@ def validar_janelas_pistas(
     batidas: Sequence[dict[str, Any]],
     *,
     total_frames: int,
-    fps: int = 30,
+    fps: int | float = 30,
 ) -> list[str]:
     """Problemas das janelas de cada pista (vazia = pista nao declarada).
 
@@ -102,6 +106,7 @@ def validar_janelas_pistas(
     contrato e obrigado por pista. `fps` entra so na mensagem (os campos sao
     frames); a validacao e em frames.
     """
+    _validar_fps(fps)
     problemas: list[str] = []
     if not isinstance(pistas, list):
         return ["pistas: deve ser lista de pistas (primeiro_instante_permitido, "
@@ -225,7 +230,7 @@ def validar_nao_voltar_apresentacao(
                 if not isinstance(batida, dict):
                     continue
                 intervalo = _intervalo(batida)
-                if intervalo is None or intervalo[0] < revelacao:
+                if intervalo is None or intervalo[1] <= revelacao:
                     continue
                 papel = batida.get("papel_narrativo")
                 estagio = batida.get("estagio")
@@ -270,7 +275,7 @@ def _assinatura(batida: dict[str, Any]) -> tuple[str, tuple[str, ...], str]:
 def detectar_estagnacao_plano(
     batidas: Sequence[dict[str, Any]],
     *,
-    fps: int = 30,
+    fps: int | float = 30,
     formato: str = "dossie",
     limiar_s: float | None = None,
 ) -> list[dict[str, Any]]:
@@ -283,15 +288,14 @@ def detectar_estagnacao_plano(
     `fim_frame`, `duracao_s`, `recorte` e `motivo`.
     """
     achados: list[dict[str, Any]] = []
+    fps_valido = _validar_fps(fps)
     limiar = limiar_estagnacao_s(formato, limiar_s)
-    if fps <= 0:
-        return achados
 
     def fechar(ini_frame: int | None, fim_frame: int | None,
                assinatura: tuple[str, tuple[str, ...], str]) -> None:
         if ini_frame is None or fim_frame is None:
             return
-        duracao_s = (fim_frame - ini_frame) / fps
+        duracao_s = (fim_frame - ini_frame) / fps_valido
         if duracao_s > limiar + 1e-9:
             achados.append({
                 "inicio_frame": ini_frame,
@@ -344,17 +348,11 @@ def _miniatura_acao(imagem: Image.Image,
     largura, altura = cinza.size
     topo = max(0, min(altura - 1, int(round(altura * faixa_acao[0]))))
     base = max(topo + 1, min(altura, int(round(altura * faixa_acao[1]))))
+    # Largura integral (0..w) dentro da faixa vertical da acao: mudanca real
+    # junto as bordas laterais conta; so o titulo/legenda fora da faixa sao
+    # excluidos (via `faixa_acao`).
     acao = cinza.crop((0, topo, largura, base))
-    # Crop central: um zoom/shift pequeno desloca pouco o centro, entao a
-    # comparacao em miniatura normalizada nao acusa movimento cosmetico.
-    margem_x = int(round(acao.width * (1.0 - _CROP_CENTRAL) / 2))
-    margem_y = int(round(acao.height * (1.0 - _CROP_CENTRAL) / 2))
-    central = acao.crop((
-        margem_x, margem_y,
-        max(margem_x + 1, acao.width - margem_x),
-        max(margem_y + 1, acao.height - margem_y),
-    ))
-    return central.resize((_MINI_LARGURA, _MINI_ALTURA), Image.Resampling.BILINEAR)
+    return acao.resize((_MINI_LARGURA, _MINI_ALTURA), Image.Resampling.BILINEAR)
 
 
 def medir_estagnacao_quadros(
@@ -368,14 +366,13 @@ def medir_estagnacao_quadros(
     """Achados de estagnacao visual real na area da acao entre quadros.
 
     Recorta a faixa da acao (fora do titulo no topo e da legenda embaixo),
-    reduz ao centro normalizado e mede a diferenca media entre quadros
-    consecutivos. Mudanca so na legenda/particulas fora da faixa (ou zoom
-    pequeno absorvido pelo crop central) nao quebra o bloco. Um bloco de
-    passos com diferenca <= `limiar_diff` cuja duracao
+    usando a largura integral dentro dessa faixa, reduz a miniatura
+    normalizada e mede a diferenca media entre quadros consecutivos.
+    Mudanca so na legenda/particulas fora da faixa nao quebra o bloco.
+    Um bloco de passos com diferenca <= `limiar_diff` cuja duracao
     (`passos / fps_amostra`) excede `limiar_s` vira achado.
     """
-    if fps_amostra <= 0:
-        raise ValueError("fps_amostra deve ser > 0")
+    fps_valido = _validar_fps(fps_amostra)
     if limiar_s < 0 or limiar_diff < 0:
         raise ValueError("limiar_s e limiar_diff devem ser >= 0")
     if not (0.0 <= faixa_acao[0] < faixa_acao[1] <= 1.0):
@@ -395,19 +392,19 @@ def medir_estagnacao_quadros(
         if inicio_passo is None or fim_passo is None:
             return
         passos = fim_passo - inicio_passo + 1
-        duracao_s = passos / fps_amostra
+        duracao_s = passos / fps_valido
         if duracao_s > limiar_s + 1e-9:
             achados.append({
                 "inicio_indice": inicio_passo,
                 "fim_indice": fim_passo + 1,
-                "inicio_s": inicio_passo / fps_amostra,
-                "fim_s": (fim_passo + 1) / fps_amostra,
+                "inicio_s": inicio_passo / fps_valido,
+                "fim_s": (fim_passo + 1) / fps_valido,
                 "duracao_s": duracao_s,
                 "limiar_s": limiar_s,
                 "motivo": (
                     f"estagnacao visual de {duracao_s:.1f}s (>{limiar_s:.1f}s) "
                     "na area da acao: diferenca entre quadros consecutivos "
-                    f"<= {limiar_diff} (legenda/particulas/zoom nao contam)"
+                    f"<= {limiar_diff} (legenda/particulas fora da faixa nao contam)"
                 ),
             })
 
