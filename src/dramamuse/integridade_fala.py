@@ -71,7 +71,66 @@ _NUMEROS_POR_EXTENSO: dict[str, int] = {
     "quinze": 15, "fifteen": 15, "dezesseis": 16, "sixteen": 16,
     "dezessete": 17, "seventeen": 17, "dezoito": 18, "eighteen": 18,
     "dezenove": 19, "nineteen": 19, "vinte": 20, "twenty": 20,
+    "trinta": 30, "thirty": 30, "quarenta": 40, "forty": 40,
+    "cinquenta": 50, "fifty": 50, "sessenta": 60, "sixty": 60,
+    "setenta": 70, "seventy": 70, "oitenta": 80, "eighty": 80,
+    "noventa": 90, "ninety": 90,
 }
+
+_DEZENAS_COMPOSTAS: frozenset[int] = frozenset({20, 30, 40, 50, 60, 70, 80, 90})
+
+# Palavras funcionais/comuns de inicio de frase (EN/PT), sem acento/caixa:
+# capitalizadas nessa posicao NAO sao nomes proprios.
+_PALAVRAS_INICIO_FUNCAO: frozenset[str] = frozenset({
+    # EN: artigos/determinantes/pronomes possessivos e demonstrativos
+    "the", "a", "an", "this", "that", "these", "those", "my", "his", "her",
+    "their", "our", "your", "its", "each", "every", "all", "any", "some",
+    "another", "other",
+    # EN: pronomes e interrogativos
+    "he", "she", "it", "they", "we", "you", "me", "him", "them", "us",
+    "who", "what", "when", "where", "why", "how", "whose", "whom", "which",
+    # EN: preposicoes, conjuncoes e adverbios comuns
+    "in", "on", "at", "to", "of", "for", "from", "with", "by", "about",
+    "into", "over", "under", "after", "before", "between", "through",
+    "if", "but", "and", "or", "so", "nor", "yet", "as", "while", "because",
+    "there", "here", "then", "now", "soon", "once", "still", "just",
+    "only", "even", "also", "always", "often", "sometimes", "already",
+    "very", "really", "please",
+    # EN: negacao/afirmacao e auxiliares
+    "no", "not", "never", "yes", "do", "does", "did", "dont", "cannot",
+    "cant", "can", "could", "will", "would", "should", "must", "shall",
+    "may", "might", "am", "is", "are", "was", "were", "be", "been", "being",
+    "have", "has", "had",
+    # EN: indefinidos e ordinais comuns
+    "something", "someone", "somebody", "nothing", "nobody", "anybody",
+    "anyone", "anything", "everything", "everyone", "everybody",
+    "last", "next", "first", "second", "third", "fourth", "fifth",
+    # EN: numerais por extenso 0-90
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+    "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+    "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+    # PT: artigos, preposicoes, pronomes e demonstrativos
+    "o", "os", "um", "uma", "uns", "umas", "na", "nos",
+    "nas", "em", "de", "da", "dos", "das", "ao", "aos", "por", "para",
+    "com", "sem", "ele", "ela", "eles", "elas", "nosso", "nossa", "voce",
+    "voces", "eu", "meu", "minha", "seu", "sua", "isso", "isto", "aquilo",
+    "este", "esta", "esse", "essa", "aquele", "aquela",
+    # PT: adverbios, conjuncoes e inicio comum
+    "aqui", "ali", "la", "entao", "quando", "enquanto", "mas", "e", "ou",
+    "se", "porque", "pois", "como", "onde", "depois", "antes", "agora",
+    "ja", "ainda", "tambem", "sempre", "nao", "nunca", "sim", "favor",
+    "todos", "todas", "tudo", "nada", "ninguem", "alguem", "algo",
+    "nenhum", "nenhuma", "cada", "outro", "outra", "primeiro", "primeira",
+    "segundo", "segunda", "terceiro", "terceira", "ultimo", "ultima",
+    "proximo", "proxima",
+    # PT: numerais por extenso 0-90 (ja sem acento)
+    "dois", "duas", "tres", "quatro", "cinco", "seis", "sete",
+    "oito", "nove", "dez", "onze", "doze", "treze", "catorze", "quatorze",
+    "quinze", "dezesseis", "dezessete", "dezoito", "dezenove", "vinte",
+    "trinta", "quarenta", "cinquenta", "sessenta", "setenta", "oitenta",
+    "noventa",
+})
 
 NEGACOES: frozenset[str] = frozenset({
     "not", "no", "never", "none", "nothing", "nobody", "nowhere",
@@ -96,9 +155,40 @@ def expandir_contracoes(texto: str) -> str:
     return _RE_CONTRACAO.sub(lambda m: _CONTRACOES[m.group(0)], base)
 
 
+def _combinar_numerais_compostos(palavras: list[str]) -> list[str]:
+    """Combina dezena+unidade em inteiro composto (EN `twenty one`, PT `vinte e um`)."""
+    combinadas: list[str] = []
+    indice = 0
+    while indice < len(palavras):
+        token = palavras[indice]
+        if token.isdigit():
+            dezena = int(token)
+            if dezena in _DEZENAS_COMPOSTAS:
+                if indice + 1 < len(palavras) and palavras[indice + 1].isdigit():
+                    unidade = int(palavras[indice + 1])
+                    if 1 <= unidade <= 9:
+                        combinadas.append(str(dezena + unidade))
+                        indice += 2
+                        continue
+                if (
+                    indice + 2 < len(palavras)
+                    and palavras[indice + 1] == "e"
+                    and palavras[indice + 2].isdigit()
+                ):
+                    unidade = int(palavras[indice + 2])
+                    if 1 <= unidade <= 9:
+                        combinadas.append(str(dezena + unidade))
+                        indice += 3
+                        continue
+        combinadas.append(token)
+        indice += 1
+    return combinadas
+
+
 def normalizar_palavras(texto: str) -> list[str]:
     """Tokens normalizados EN/PT: sem acento/pontuacao, contracoes expandidas
-    e numerais basicos (0-20, zero..twenty, um..vinte) em digitos."""
+    e numerais basicos e compostos (zero..ninety, um..noventa,
+    `twenty one`/`vinte e um`) em digitos."""
     expandido = expandir_contracoes(texto or "")
     palavras: list[str] = []
     for bruto in _RE_TOKEN.findall(expandido):
@@ -116,7 +206,7 @@ def normalizar_palavras(texto: str) -> list[str]:
                 palavras.append(limpo)
         else:
             palavras.append(token)
-    return palavras
+    return _combinar_numerais_compostos(palavras)
 
 
 def normalizar_texto(texto: str) -> str:
@@ -160,19 +250,37 @@ class TokensCriticos:
         }
 
 
+def _eh_palavra_funcional_inicio(bruto: str) -> bool:
+    """True se a palavra (normalizada) e funcional/comum de inicio de frase EN/PT."""
+    base = _sem_acentos(bruto).lower().replace("\u2019", "'").strip("'-")
+    if base in _PALAVRAS_INICIO_FUNCAO or base.replace("'", "") in _PALAVRAS_INICIO_FUNCAO:
+        return True
+    expandida = normalizar_palavras(bruto)
+    return bool(
+        expandida
+        and all(
+            token in _PALAVRAS_INICIO_FUNCAO or token.replace("'", "") in _PALAVRAS_INICIO_FUNCAO
+            for token in expandida
+        )
+    )
+
+
 def _nomes_proprios(texto: str) -> list[str]:
-    """Palavras capitalizadas fora do inicio de frase, ja normalizadas."""
+    """Palavras capitalizadas ja normalizadas; no inicio da oracao so contam
+    as que nao sao palavras funcionais/comuns fechadas de inicio de frase."""
     nomes: list[str] = []
     for oracao in _RE_FIM_ORACAO.split(texto or ""):
         palavras = list(_RE_PALAVRA_ORIGINAL.finditer(oracao))
         for indice, achado in enumerate(palavras):
-            if indice == 0:
-                continue
             bruto = achado.group(0)
-            if len(bruto) >= 2 and bruto[0].isupper() and not bruto.isupper():
+            if len(bruto) < 2 or not bruto[0].isupper():
+                continue
+            if indice == 0 and _eh_palavra_funcional_inicio(bruto):
+                continue
+            if not bruto.isupper():
                 nomes.extend(normalizar_palavras(bruto))
-            elif len(bruto) >= 2 and bruto.isupper() and len(bruto) > 1:
-                # Sigla/nome todo em caixa alta no meio da frase tambem e nome.
+            elif len(bruto) > 1:
+                # Sigla/nome todo em caixa alta tambem e nome.
                 nomes.extend(normalizar_palavras(bruto))
     return nomes
 
@@ -668,6 +776,13 @@ def classificar_fim_fala(
         return ResultadoFimFala(
             CORTE_SUSPEITO, ultima_palavra=ultima, ultima_palavra_casada=False,
             motivo="sem ultima palavra no roteiro para casar")
+    if palavras_whisper is None and ultima_palavra_casada is None:
+        # Sem evidencia do Whisper nao se confirma corte automaticamente.
+        return ResultadoFimFala(
+            INCERTEZA_ASR, ultima_palavra=ultima, ultima_palavra_casada=False,
+            motivo="sem evidencia do Whisper (palavras_whisper e "
+                   "ultima_palavra_casada ausentes): sem ASR nao se confirma "
+                   "corte automaticamente; revisar")
     if len(ultima) > PALAVRA_CURTA_MAX_CHARS:
         return ResultadoFimFala(
             CORTE_SUSPEITO, ultima_palavra=ultima, ultima_palavra_casada=False,

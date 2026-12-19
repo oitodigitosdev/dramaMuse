@@ -54,7 +54,8 @@ def test_extrair_tokens_criticos():
         "Then the shadow swung toward her.")
     assert crit.ultima_palavra == "her"
     assert "never" in crit.negacoes
-    assert "maria" not in crit.nomes_proprios  # inicio de frase nao conta
+    assert "maria" in crit.nomes_proprios  # inicio de frase nao funcional conta
+    assert "then" not in crit.nomes_proprios  # stopword de inicio nao conta
     assert "santos" in crit.nomes_proprios
     assert crit.ultima_oracao == "Then the shadow swung toward her"
 
@@ -104,6 +105,50 @@ def test_quantidade_e_nome_removidos_reprovam():
     assert "santos" in res.nomes_proprios_faltantes
 
 
+def test_nome_proprio_inicio_primeira_oracao_removido_reprovado():
+    res = integ.validar_legenda_vs_roteiro("Alice went home", "went home")
+    assert res.ok is False
+    assert "alice" in res.nomes_proprios_faltantes
+
+
+def test_nome_proprio_inicio_segunda_oracao_removido_reprovado():
+    res = integ.validar_legenda_vs_roteiro("Then. Bob ran.", "Then. ran.")
+    assert res.ok is False
+    assert "bob" in res.nomes_proprios_faltantes
+    crit = integ.extrair_tokens_criticos("Then. Bob ran.")
+    assert "bob" in crit.nomes_proprios
+    assert "then" not in crit.nomes_proprios
+
+
+def test_stopword_inicio_oracao_nao_vira_falso_positivo():
+    for roteiro, legenda in [
+        ("The door opened slowly.", "door opened slowly."),
+        ("When the bell rang, Maria smiled.", "the bell rang, Maria smiled."),
+        ("Last night the shadow moved.", "night the shadow moved."),
+        ("Something moved in the dark.", "moved in the dark."),
+        ("In the old house, Alice slept.", "the old house, Alice slept."),
+    ]:
+        res = integ.validar_legenda_vs_roteiro(roteiro, legenda)
+        assert res.ok is True, (roteiro, res.problemas)
+        crit = integ.extrair_tokens_criticos(roteiro)
+        for stop in ("the", "when", "last", "something", "in"):
+            assert stop not in crit.nomes_proprios
+
+
+def test_numeral_composto_equivalente_aprovado():
+    assert integ.normalizar_palavras("There are twenty one doors") == [
+        "there", "are", "21", "doors"]
+    assert integ.normalizar_palavras("vinte e tres portas") == ["23", "portas"]
+    assert integ.normalizar_palavras("thirty five") == ["35"]
+    assert integ.normalizar_palavras("noventa e nove") == ["99"]
+    assert integ.validar_legenda_vs_roteiro(
+        "There are twenty one doors", "There are 21 doors").ok is True
+    assert integ.validar_legenda_vs_roteiro(
+        "vinte e tres portas", "23 portas").ok is True
+    assert integ.validar_legenda_vs_roteiro(
+        "Existem trinta e duas portas", "Existem 32 portas").ok is True
+
+
 # --- energia acustica --------------------------------------------------------
 
 def test_medir_energia_tom_vs_silencio(tmp_path):
@@ -148,6 +193,36 @@ def test_ultima_palavra_casada_ok_e_longa_sem_audio_suspeita(tmp_path):
     assert longa.estado == integ.CORTE_SUSPEITO
     curta_sem_audio = integ.classificar_fim_fala("her", ["toward"])
     assert curta_sem_audio.estado == integ.CORTE_SUSPEITO
+
+
+def test_classificar_fim_fala_sem_asr_nao_confirma_corte(tmp_path):
+    silencio = _wav(tmp_path / "silencio.wav", [("silencio", 1.0)])
+    res = integ.classificar_fim_fala(
+        "her", None, caminho_audio=silencio, fim_s=1.0)
+    assert res.estado != integ.CORTE_CONFIRMADO
+    assert res.estado == integ.INCERTEZA_ASR
+    assert "sem ASR" in res.motivo or "Whisper" in res.motivo
+
+
+def test_evidencia_acustica_cauda_falha_ffmpeg_sem_crash(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    falso = tmp_path / "fala.mp3"
+    falso.write_bytes(b"nao-e-wav")
+
+    def _rc1(*args, **kwargs):
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"erro")
+
+    monkeypatch.setattr(integ.subprocess, "run", _rc1)
+    res = integ.evidencia_acustica_cauda(falso, 0.0, 0.4)
+    assert res["medida"] is False
+
+    def _oserror(*args, **kwargs):
+        raise OSError("ffmpeg ausente")
+
+    monkeypatch.setattr(integ.subprocess, "run", _oserror)
+    res2 = integ.evidencia_acustica_cauda(falso, 0.0, 0.4)
+    assert res2["medida"] is False
 
 
 def test_caso_t1c_completo_desvio_menor_que_a_folga():
