@@ -150,7 +150,7 @@ def _sem_acentos(texto: str) -> str:
 
 def expandir_contracoes(texto: str) -> str:
     """Expande contracoes inglesas para a forma plena (don't -> do not)."""
-    limpo = re.sub(r"\{[^}]*\}", "", texto)
+    limpo = re.sub(r"\{\\[^}]*\}", "", texto)
     limpo = re.sub(r"\\[Nnh]", " ", limpo)
     base = _sem_acentos(limpo).lower().replace("\u2019", "'").replace("\u2018", "'")
     base = base.replace("`", "'")

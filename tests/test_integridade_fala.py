@@ -447,6 +447,7 @@ def test_confrontar_texto_e_legenda_contrato():
         {"cenas": [{"fala": "Then Mateo calls Elena."}]},
         [(0.0, 2.0, r"{\k22}Then\N{\k2}{\k39}Mateo{\k2} {\k43}calls {\k36}Elena")])
     assert ass_quebra["ok"] is True and ass_quebra["nomes_faltantes"] == []
+    assert "map" in integ.normalizar_palavras("Use {map} now")
 
 
 def test_evidencia_acustica_cauda_contrato(tmp_path):
