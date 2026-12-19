@@ -16,7 +16,7 @@ import re
 import unicodedata
 from typing import Any, TypeGuard
 
-from . import plano_visual
+from . import plano_visual, ritmo_revelacao
 
 PAPEIS_VALIDOS = ("narrador", "protagonista", "coadjuvante", "ameaca", "objeto", "cenario")
 MAOS_VALIDAS = ("esquerda", "direita", "ambas", "corpo", "nenhuma")
@@ -478,6 +478,26 @@ def validar_direcao_visual(
         ):
             erros.append(f"{onde}: resultado antes do contato")
 
+    # -- E5: ritmo, revelacao e repeticao (aditivo; sem as chaves, sem cobranca)
+    if "pistas" in direcao:
+        erros.extend(ritmo_revelacao.validar_janelas_pistas(
+            direcao.get("pistas"), todas_batidas,
+            total_frames=total_frames if _ints(total_frames) else 0))
+    if "revelacao_frame" in direcao or "conhece_ameaca_sem_regra" in direcao:
+        erros.extend(ritmo_revelacao.validar_nao_voltar_apresentacao(
+            direcao, todas_batidas))
+    formato_e5 = plano.get("formato") or plano.get("template") or "dossie"
+    for achado in ritmo_revelacao.detectar_estagnacao_plano(
+            todas_batidas,
+            formato=formato_e5 if isinstance(formato_e5, str) else "dossie"):
+        erros.append(
+            f"estagnacao {achado['inicio_frame']}..{achado['fim_frame']} "
+            f"({achado['duracao_s']:.1f}s > {achado['limiar_s']:.1f}s) sem "
+            "nova_informacao nem espera_tensao=True: recorte "
+            f"`{achado['recorte']}` repetido (mudar so movimento/escala nao "
+            "conta como informacao nova)"
+        )
+
     if erros:
         raise RuntimeError("direcao visual invalida: " + "; ".join(erros))
 
@@ -509,7 +529,12 @@ def texto_contrato() -> str:
         '"preparo":{"inicio_frame":0,"fim_frame":60},'
         '"contato":{"frame":61},'
         '"resultado":{"inicio_frame":62,"fim_frame":120},'
-        '"sfx":{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":61}}]}.\n'
+        '"sfx":{"arquivo":"boom"|"knock"|"whoosh"|"ring","frame":61}}],'
+        '"pistas":[{"id":"snake_case","recorte":"id",'
+        '"primeiro_instante_permitido":10,"instante_percebido":60,'
+        '"funcao_posterior":{"inicio_frame":61,"fim_frame":120,'
+        '"descricao":"clue pays off later"}}],'
+        '"revelacao_frame":180}.\n'
         "DIRECTION CONTRACT RULES (checked locally before any image spend):\n"
         "- One ficha per entity: every cutout belongs to exactly one entity phase; a "
         "beat may only show that cutout inside its phase interval (no monster form in "
@@ -528,5 +553,15 @@ def texto_contrato() -> str:
         "- Each decisive action shows preparation, contact and result in order, with "
         "the acting entity as the contact beat's main cutout and a contact SFX whose "
         "`frame` equals the contact frame (also listed in that beat's `sfx`). A static "
-        "pose of the tool alone never proves the action."
+        "pose of the tool alone never proves the action.\n"
+        "- Rhythm/revelation (optional `pistas`/`revelacao_frame`): each `pistas` "
+        "entry gives `primeiro_instante_permitido` (never show that recorte earlier), "
+        "`instante_percebido` (a beat showing it there) and a real-beat-interval "
+        "`funcao_posterior` after it; after `revelacao_frame` no beat returns to "
+        "`papel_narrativo`/`estagio` `\"apresentacao\"` (a "
+        "`conhece_ameaca_sem_regra` {inicio_frame<fim_frame} window may mark knowing "
+        "the threat before its rule). A beat block >8s (format threshold) with the "
+        "same recorte/apoios/fase and no `nova_informacao` is stagnation even if "
+        "only movimento/escala change; mark an intentional long tense fixed shot "
+        "with `espera_tensao=True` on its beats instead of cutting by the clock."
     )
