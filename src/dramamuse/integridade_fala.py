@@ -139,7 +139,7 @@ NEGACOES: frozenset[str] = frozenset({
 })
 
 _RE_TOKEN = re.compile(r"[a-z0-9']+")
-_RE_PALAVRA_ORIGINAL = re.compile(r"[^\W\d_][\w'\-]*", re.UNICODE)
+_RE_PALAVRA_ORIGINAL = re.compile(r"[^\W\d_][\w'\u2019\-]*", re.UNICODE)
 _RE_FIM_ORACAO = re.compile(r"[.!?;:]+")
 
 
@@ -200,10 +200,14 @@ def normalizar_palavras(texto: str) -> list[str]:
         elif token.isdigit():
             palavras.append(str(int(token)))
         elif "'" in token:
-            # Contracao desconhecida (ex.: o'clock): junta sem o apostrofo.
-            limpo = token.replace("'", "")
-            if limpo:
-                palavras.append(limpo)
+            # Possessivo ingles (ex.: Mateo's -> mateo; contracoes ja foram expandidas).
+            if token.endswith("'s") and len(token) > 2:
+                palavras.append(token[:-2].replace("'", ""))
+            else:
+                # Contracao desconhecida (ex.: o'clock): junta sem o apostrofo.
+                limpo = token.replace("'", "")
+                if limpo:
+                    palavras.append(limpo)
         else:
             palavras.append(token)
     return _combinar_numerais_compostos(palavras)
