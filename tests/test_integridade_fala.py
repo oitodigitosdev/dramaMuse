@@ -443,6 +443,12 @@ def test_confrontar_texto_e_legenda_contrato():
         [(0.0, 2.0, "A voice rises from the cistern.")])
     assert poss_faltando["ok"] is False and "mateo" in poss_faltando["nomes_faltantes"]
 
+    ass_quebra = integ.confrontar_texto_e_legenda(
+        {"cenas": [{"fala": "Then Mateo calls Elena."}]},
+        [(0.0, 2.0, r"{\k22}Then\N{\k2}{\k39}Mateo{\k2} {\k43}calls {\k36}Elena")])
+    assert ass_quebra["ok"] is True and ass_quebra["nomes_faltantes"] == []
+    assert "map" in integ.normalizar_palavras("Use {map} now")
+
 
 def test_evidencia_acustica_cauda_contrato(tmp_path):
     tom = _wav(tmp_path / "tom.wav", [("tom", 1.0)])
