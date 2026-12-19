@@ -1460,7 +1460,11 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
             *([] if trilha is None else [trilha]),
             _checar_credito(pasta, manifesto, bool(trilha and trilha.ok)),
             *([] if kit else [_checar_fim_legenda(
-                pasta, roteiro, contrato, dur, cartela, eventos)]),
+                pasta, roteiro, contrato, dur, cartela, eventos)]
+              + ([_checar_integridade_fala(pasta, roteiro, eventos, mp4, dur, cartela)]
+                 if eventos and any(str(c.get("fala") or "").strip()
+                                     for c in cenas if isinstance(c, dict))
+                 else [])),
         ]
         if contrato.tomadas and not kit:
             checagens += [_checar_primeira_fala(pasta, manifesto), _checar_brilho_frame0(mp4)]
@@ -1526,6 +1530,127 @@ def _medir(pasta: str, *, gerar_prova: bool = True) -> dict:
                 raise
     relatorio["motivos"] = motivos
     return relatorio
+
+
+def _checar_integridade_fala(pasta: str, roteiro: dict,
+                             eventos: list[tuple[float, float, str]],
+                             mp4: object = None, dur: float | None = None,
+                             cartela: float | None = None,
+                             *, dur_s: float | None = None) -> Checagem:
+    """E7: roteiro x legenda (e Whisper + energia, quando houver) ponta a ponta.
+
+    Reprova quando a ultima palavra some da legenda ou uma negacao/quantidade/
+    nome desaparece, mesmo com o desvio dentro de `folga_fim_legenda_s` (T1C).
+    Com Whisper, a ultima palavra nao casada so vira corte confirmado com
+    silencio na janela final; energia vocal ali vira NOT_MEASURED obrigatorio
+    (incerteza do ASR, nunca aprova cegamente). Fixture minima antiga (menos
+    de 8 palavras e sem evidencia Whisper, ex.: falas stub 'a'/'b' com SRT
+    'hello') nao e medida.
+    """
+    from . import integridade_fala
+
+    esperado = ("ultima palavra, negacoes, quantidades e nomes do roteiro "
+                "presentes na legenda e, quando houver Whisper, casados ou "
+                "com energia vocal na janela final")
+    # Assinatura do contrato E7: (pasta, roteiro, eventos, mp4, dur, cartela).
+    # Retrocompativel: a 4a posicional numerica antiga era a duracao da fala.
+    mp4_caminho: str | None = None
+    if isinstance(mp4, (int, float)) and not isinstance(mp4, bool):
+        if dur_s is None:
+            dur_s = float(mp4)
+    elif isinstance(mp4, (str, os.PathLike)):
+        mp4_caminho = os.fspath(mp4)
+    if dur_s is None and dur is not None:
+        dur_s = float(dur)
+    _cartela_s = float(cartela) if cartela is not None else 0.0
+    del _cartela_s  # a janela final usa o fim da legenda (antes da cartela)
+    falas = [str(c.get("fala") or "") for c in (roteiro.get("cenas") or [])
+             if isinstance(c, dict) and str(c.get("fala") or "").strip()]
+    if not falas or not eventos:
+        return Checagem("integridade_fala", False, "sem falas ou sem eventos de legenda",
+                        esperado, estado="NOT_MEASURED", obrigatoria=False)
+    texto_roteiro = " ".join(falas)
+    texto_legenda = " ".join(texto for _, _, texto in eventos)
+    # Evidencia Whisper so vale com o recibo integro (hashes conferidos).
+    from . import audiovisual
+    cenas_whisper = audiovisual._carregar_recibo_alinhamento_valido(pasta, roteiro)
+    registro_ultimo = cenas_whisper[-1] if cenas_whisper else None
+    tem_whisper = bool(
+        registro_ultimo
+        and registro_ultimo.get("origem_tempos") == "whisper_word_alignment"
+        and (isinstance(registro_ultimo.get("palavras_whisper_normalizadas"), list)
+             or isinstance(registro_ultimo.get("palavras_whisper"), list)
+             or isinstance(registro_ultimo.get("ultima_palavra_casada"), bool))
+    )
+    tokens_roteiro = integridade_fala.normalizar_palavras(texto_roteiro)
+    if len(tokens_roteiro) < 8 and not tem_whisper:
+        return Checagem("integridade_fala", True,
+                        "fixture minima sem evidencia Whisper; integridade nao medida",
+                        esperado, estado="NOT_MEASURED", obrigatoria=False)
+    resultado = integridade_fala.validar_legenda_vs_roteiro(texto_roteiro, texto_legenda)
+    if not resultado.ok:
+        return Checagem("integridade_fala", False, "; ".join(resultado.problemas), esperado)
+    if not tem_whisper or registro_ultimo is None:
+        return Checagem("integridade_fala", True,
+                        f"ultima palavra {resultado.ultima_palavra_roteiro!r} e tokens "
+                        "criticos presentes na legenda", esperado)
+    palavras_whisper = registro_ultimo.get("palavras_whisper_normalizadas")
+    if not isinstance(palavras_whisper, list):
+        palavras_whisper = registro_ultimo.get("palavras_whisper")
+    palavras_whisper = palavras_whisper if isinstance(palavras_whisper, list) else []
+    casada = registro_ultimo.get("ultima_palavra_casada")
+    casada = casada if isinstance(casada, bool) else bool(
+        palavras_whisper and resultado.ultima_palavra_roteiro
+        and str(palavras_whisper[-1]) == resultado.ultima_palavra_roteiro)
+    # Negacoes do roteiro contra o que o Whisper ouviu.
+    crit_roteiro = integridade_fala.extrair_tokens_criticos(texto_roteiro)
+    crit_whisper = integridade_fala.extrair_tokens_criticos(" ".join(str(p) for p in palavras_whisper))
+    neg_faltantes = [
+        n for n in dict.fromkeys(crit_roteiro.negacoes)
+        if crit_whisper.negacoes.count(n) < crit_roteiro.negacoes.count(n)
+    ]
+    if neg_faltantes:
+        return Checagem(
+            "integridade_fala", False,
+            "negacoes do roteiro nao casadas pelo Whisper: " + ", ".join(neg_faltantes)
+            + "; revisar (incerteza do ASR)",
+            esperado, estado="NOT_MEASURED", obrigatoria=True)
+    if casada:
+        return Checagem("integridade_fala", True,
+                        f"ultima palavra {resultado.ultima_palavra_roteiro!r} casada "
+                        "pelo Whisper e tokens criticos presentes na legenda", esperado)
+    nome_audio = registro_ultimo.get("arquivo_audio")
+    caminho_audio = os.path.join(pasta, str(nome_audio)) if isinstance(nome_audio, str) else None
+    if caminho_audio is None or not os.path.isfile(caminho_audio):
+        caminho_audio = None
+        for candidato in ("narracao.mp3", "short.mp4"):
+            cand = os.path.join(pasta, candidato)
+            if os.path.isfile(cand):
+                caminho_audio = cand
+                break
+        if caminho_audio is None and mp4_caminho and os.path.isfile(mp4_caminho):
+            caminho_audio = mp4_caminho
+    fim_legenda = eventos[-1][1]
+    fim_ref = min(dur_s, fim_legenda) if dur_s else fim_legenda
+    avaliacao = integridade_fala.avaliar_ultima_palavra_asr(
+        texto_roteiro, cenas_whisper,
+        caminho_audio=caminho_audio, fim_legenda_s=fim_ref,
+        duracao_audio_s=dur_s)
+    detalhe = (f"ultima palavra {resultado.ultima_palavra_roteiro!r} nao casada pelo "
+               f"Whisper: estado={avaliacao.estado}; {avaliacao.motivo}")
+    if avaliacao.estado == integridade_fala.REVISAO:
+        # Nunca aprova cegamente: REVISAO reprova como NOT_MEASURED obrigatorio
+        # (o tipo Checagem so conhece PASS/FAIL/NOT_MEASURED).
+        return Checagem("integridade_fala", False,
+                        detalhe + "; REVISAO por energia vocal na janela final "
+                                  "(incerteza do ASR)",
+                        esperado, estado="NOT_MEASURED", obrigatoria=True)
+    if avaliacao.estado == integridade_fala.FAIL:
+        return Checagem("integridade_fala", False,
+                        detalhe + "; FAIL corte_confirmado ou sem segunda evidencia",
+                        esperado)
+    return Checagem("integridade_fala", False, detalhe, esperado,
+                    estado="NOT_MEASURED", obrigatoria=True)
 
 
 def _checar_fim_legenda(pasta: str, roteiro: dict, contrato, dur: float,
